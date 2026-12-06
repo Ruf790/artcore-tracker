@@ -277,3 +277,29 @@ function totp_clear_pending(string $token): void
         'samesite' => 'Lax',
     ]);
 }
+
+// ── Login check: TOTP code or a recovery code ─────────────────────────────────
+
+/**
+ * Checks what the user typed on the 2FA step of the login.
+ * Returns 'totp' (code from the app), 'recovery' (a one-time recovery code, now spent)
+ * or null (wrong code / 2FA not enabled). Use it instead of a bare totp_verify() at login.
+ */
+function totp_check_login(int $uid, string $input): ?string
+{
+    $secret = totp_get_secret($uid);
+    if ($secret === null) {
+        return null;
+    }
+
+    if (totp_verify($secret, $input)) {
+        return 'totp';
+    }
+
+    require_once __DIR__ . '/functions_2fa_recovery.php';
+    if (recovery_looks_like_code($input) && recovery_use($uid, $input)) {
+        return 'recovery';
+    }
+
+    return null;
+}
