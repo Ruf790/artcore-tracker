@@ -177,12 +177,17 @@ function fix_mktime(string $format, string|int $year): string
 // ── Auth pages UI (login, register, activation, lost / reset password, 2FA) ──
 // st-ui.css + auth.css (.au-page). Labels from the lang file may end with ':' and may hold HTML (abbr).
 
-/** Centered card: gradient head with an icon, body, optional footer. $wide = registration form */
-function au_page(string $icon, string $tone, string $title, string $sub, string $body, string $foot = '', bool $wide = false): string
+/**
+ * Centered card: gradient head with an icon, body, optional footer. $wide = registration form.
+ * $above = HTML shown above the card (inline_error() block), so errors don't sit inside the form.
+ */
+function au_page(string $icon, string $tone, string $title, string $sub, string $body, string $foot = '', bool $wide = false, string $above = ''): string
 {
     global $BASEURL;
     return '<link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/st-ui.css?ver=12">'
         . '<link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/auth.css?ver=2">'
+        // Errors live outside .au-page (it is as narrow as the card) and may be up to 1100px wide
+        . ($above !== '' ? '<div class="au-errors mx-auto px-3 pt-4" style="max-width:1100px;width:100%">' . $above . '</div>' : '')
         . '<div class="container-md st-page au-page' . ($wide ? ' au-page--wide' : '') . ' py-4">'
         .   '<div class="st-card au-card">'
         .     '<div class="au-head">'
@@ -936,7 +941,7 @@ if ($mybb->input['action'] === 'register') {
             '<label class="st-check" for="' . $name . '"><input class="form-check-input" type="checkbox" name="' . $name . '" id="' . $name . '" value="1" ' . $check . '>'
             . '<span><i class="fa-solid ' . $icon . ' me-1"></i>' . $label . '</span></label>';
 
-        $reg_body = ($inline_errors ?? '') . ($member_loggedin_notice ?? '') . $regerrors
+        $reg_body = ($member_loggedin_notice ?? '')
             . '<form action="member.php" method="post" id="registration_form">'
             . '<input type="text" style="display: none;" value="" name="regcheck1" />'
             . '<input type="text" style="display: none;" value="true" name="regcheck2" />'
@@ -989,7 +994,7 @@ if ($mybb->input['action'] === 'register') {
         ]);
 
         $registration = au_page('fa-user-plus', 'success', $lang->member['welcome_register'],
-                hsafe((string)($lang->member['hint_register'] ?? 'Free account: takes a minute')), $reg_body, $reg_foot, true)
+                hsafe((string)($lang->member['hint_register'] ?? 'Free account: takes a minute')), $reg_body, $reg_foot, true, ($inline_errors ?? '') . $regerrors)
             . $validator_javascript
             . '<script type="text/javascript" src="' . $BASEURL . '/scripts/regvalidator.js?ver=1824"></script>';
 
@@ -1132,13 +1137,12 @@ if ($mybb->input['action'] === 'resendactivation') {
     $plugins->run_hooks('member_resendactivation_end');
     
     $activate = au_page('fa-envelope-circle-check', 'primary', $lang->member['resend_activation'], hsafe($lang->member['hint_resend_activation']),
-        $errors
-        . '<form action="member.php" method="post">'
+        '<form action="member.php" method="post">'
         . '<input type="hidden" name="action" value="do_resendactivation" />'
         . au_field('email', 'email', $lang->member['email_address'], 'fa-envelope', 'email', $email, 'placeholder="you@example.com" autocomplete="email" required')
         . au_submit('fa-paper-plane', $lang->member['request_activation'])
         . '</form>',
-        au_links([['member.php?action=login', 'fa-arrow-left', hsafe($lang->member['lnk_back_to_login'])]]));
+        au_links([['member.php?action=login', 'fa-arrow-left', hsafe($lang->member['lnk_back_to_login'])]]), false, $errors);
 
 	stdhead();
     echo $activate;
@@ -1183,8 +1187,7 @@ if ($mybb->input['action'] === 'lostpw') {
     $email  = $errors ? htmlspecialchars_uni($mybb->get_input('email')) : '';
     
 	$lostpw = au_page('fa-key', 'warning', $lang->member['lost_pw'], hsafe((string)($lang->member['hint_lostpw'] ?? 'We will e-mail you a link to reset the password')),
-        $errors
-        . '<form action="member.php" method="post">'
+        '<form action="member.php" method="post">'
         . au_field('email', 'email', $lang->member['email_address'], 'fa-envelope', 'email', $email, 'placeholder="you@example.com" autocomplete="email" required')
         . '<input type="hidden" name="action" value="do_lostpw" />'
         . au_submit('fa-paper-plane', $lang->member['request_user_pass'])
@@ -1192,7 +1195,7 @@ if ($mybb->input['action'] === 'lostpw') {
         au_links([
             ['member.php?action=login', 'fa-arrow-left', hsafe($lang->member['lnk_back_to_login'])],
             ['recoverhint.php', 'fa-circle-question', hsafe((string)($lang->member['lnk_recoverhint'] ?? 'Recover via secret question'))],
-        ]));
+        ]), false, $errors);
 
     stdhead($lang->member['lost_pw']);
     echo $lostpw;
@@ -1361,11 +1364,19 @@ if ($mybb->input['action'] === 'verify_2fa') {
     $uid   = (int)$pending['uid'];
     $error = '';
 
-    if ($mybb->request_method === 'post') {
-        $code   = preg_replace('/\D/', '', $mybb->get_input('totp_code'));
-        $secret = totp_get_secret($uid);
+    // Текст из member.lang.php или английский по умолчанию
+    $ml = static fn(string $k, string $d): string => (string)($lang->member[$k] ?? $d);
 
-        if ($secret && totp_verify($secret, $code)) {
+    // Сколько неверных кодов можно ввести на одну попытку входа (потом — снова пароль).
+    // Без лимита 6-значный код за 10 минут жизни pending можно перебирать скриптом.
+    $max_2fa_attempts = 5;
+
+    if ($mybb->request_method === 'post') {
+        // Код приложения (6 цифр) или резервный код (xxxxx-xxxxx) — разбирает totp_check_login()
+        $code   = trim($mybb->get_input('totp_code'));
+        $method = totp_check_login($uid, $code);
+
+        if ($method !== null) {
             totp_clear_pending($pending['token']);
 
             require_once INC_PATH . '/datahandlers/login.php';
@@ -1375,7 +1386,22 @@ if ($mybb->input['action'] === 'verify_2fa') {
             $loginhandler->complete_login();
 			
 			log_login($uid, 'success');
-           
+
+            if ($method === 'recovery') {
+                // Вход по резервному коду: сообщаем владельцу и сколько кодов осталось
+                require_once INC_PATH . '/functions_2fa_recovery.php';
+                require_once INC_PATH . '/functions_pm.php';
+                $rc_left = recovery_count_left($uid);
+                send_pm([
+                    'subject' => $ml('pm_2fa_recovery_subject', 'Signed in with a recovery code'),
+                    'message' => ags_fmt(
+                        $ml('pm_2fa_recovery_body', "Someone signed in to your account with a two-factor recovery code.\nIP: {1}\nTime: {2}\nUnused recovery codes left: {3}\n\nIf it was not you, change your password and generate new recovery codes in User CP → Two-factor authentication."),
+                        get_ip(), date('Y-m-d H:i:s'), $rc_left
+                    ),
+                    'touid'  => $uid,
+                    'sender' => ['uid' => -1],
+                ], -1, true);
+            }
 
             $url = $pending['url'];
             if (!empty($url) && !str_contains(basename($url), 'member.php')) {
@@ -1385,6 +1411,10 @@ if ($mybb->input['action'] === 'verify_2fa') {
             }
         } else {
             log_login($uid, 'fail');
+
+            // Счётчик неверных кодов этой попытки входа
+            $db->sql_query_prepared("UPDATE `2fa_pending` SET attempts = attempts + 1 WHERE token = ?", [$pending['token']]);
+            $attempts = (int)($pending['attempts'] ?? 0) + 1;
 			
 			// Warn account owner — password is correct but 2FA code is wrong
             require_once INC_PATH . '/functions_pm.php';
@@ -1396,22 +1426,43 @@ if ($mybb->input['action'] === 'verify_2fa') {
               'sender' => ['uid' => -1],
             ];
             send_pm($pm, -1, true);
+
+            if ($attempts >= $max_2fa_attempts) {
+                // Лимит исчерпан: эта попытка входа сгорает, нужно снова ввести пароль
+                totp_clear_pending($pending['token']);
+                redirect('member.php?action=login', $ml('err_2fa_too_many', 'Too many wrong codes. Please sign in again.'));
+            }
 			
-			
-			$error = '<div class="st-notice st-soft-danger mb-3"><i class="fa-solid fa-triangle-exclamation"></i><div>' . hsafe($lang->member['err_2fa_invalid']) . '</div></div>';
+			$error = '<div class="st-notice st-soft-danger mb-3"><i class="fa-solid fa-triangle-exclamation"></i><div>' . hsafe($lang->member['err_2fa_invalid'])
+                . ' <span class="st-meta">' . hsafe(ags_fmt($ml('lbl_2fa_attempts_left', 'Attempts left: {1}'), $max_2fa_attempts - $attempts)) . '</span></div></div>';
         }
     }
+
+    $hint_recovery = hsafe($ml('hint_2fa_recovery', 'No access to your phone? Enter one of your recovery codes instead.'));
+    $lnk_recovery  = hsafe($ml('lnk_2fa_use_recovery', 'Use a recovery code'));
+    $lnk_app       = hsafe($ml('lnk_2fa_use_app', 'Use the code from the app'));
 
     stdhead($SITENAME . ' - ' . $lang->member['sec_2fa']);
     echo au_page('fa-shield-halved', 'success', hsafe($lang->member['sec_2fa']), hsafe($lang->member['hint_2fa']),
         $error
         . '<form method="post" action="member.php?action=verify_2fa">'
         . '<div class="au-field"><label class="st-label" for="totp_code">' . hsafe($lang->member['lbl_2fa_code']) . '</label>'
-        . '<input type="text" id="totp_code" name="totp_code" class="form-control au-otp" placeholder="000000" maxlength="6"'
-        . ' autocomplete="one-time-code" autofocus inputmode="numeric" pattern="[0-9]{6}" required></div>'
+        // Поле принимает и 6 цифр, и резервный код; ссылка ниже переключает подсказку и клавиатуру
+        . '<input type="text" id="totp_code" name="totp_code" class="form-control au-otp" placeholder="000000" maxlength="11"'
+        . ' autocomplete="one-time-code" autofocus inputmode="numeric" required>'
+        . '<div class="st-meta mt-2" id="tfaRecoveryHint">' . $hint_recovery . ' '
+        .   '<a href="#" id="tfaToggle" data-app="' . $lnk_app . '" data-rec="' . $lnk_recovery . '">' . $lnk_recovery . '</a></div>'
+        . '</div>'
         . au_submit('fa-right-to-bracket', hsafe($lang->member['btn_2fa_verify']))
         . '<input type="hidden" name="my_post_key" value="' . $mybb->post_code . '" />'
-        . '</form>',
+        . '</form>'
+        . '<script>(function(){'
+        .   'var i=document.getElementById("totp_code"),a=document.getElementById("tfaToggle"),rec=false;'
+        .   'a.addEventListener("click",function(e){e.preventDefault();rec=!rec;'
+        .     'i.value="";i.placeholder=rec?"xxxxx-xxxxx":"000000";'
+        .     'i.inputMode=rec?"text":"numeric";i.autocomplete=rec?"off":"one-time-code";'
+        .     'a.textContent=rec?a.dataset.app:a.dataset.rec;i.focus();});'
+        . '})();</script>',
         au_links([['member.php?action=login', 'fa-arrow-left', hsafe($lang->member['lnk_back_to_login'])]]));
     stdfoot();
     exit;
@@ -1446,7 +1497,7 @@ if ($mybb->input['action'] === 'login') {
     $plugins->run_hooks('member_login_end');
    
     $login_body = '<form action="member.php" method="post">'
-        . $inline_errors . $member_loggedin_notice
+        . $member_loggedin_notice
         . au_field('username', 'username', $lang->member['username'], 'fa-user', 'text', $username, 'autocomplete="username" autofocus required')
         . au_field('password', 'password', $lang->member['password'], 'fa-lock', 'password', $password, 'autocomplete="current-password" required',
               '<a class="au-forgot" href="' . $BASEURL . '/member.php?action=lostpw">' . $lang->member['lostpw_note'] . '</a>')
@@ -1465,7 +1516,7 @@ if ($mybb->input['action'] === 'login') {
     ]);
 
     $login = au_page('fa-right-to-bracket', 'primary', au_label($lang->member['nav_login'] ?? $lang->member['login']),
-        hsafe((string)($lang->member['hint_login'] ?? 'Sign in to your account')), $login_body, $login_foot);
+        hsafe((string)($lang->member['hint_login'] ?? 'Sign in to your account')), $login_body, $login_foot, false, $inline_errors);
 
     stdhead();
     echo $login;
@@ -2536,8 +2587,7 @@ if ($mybb->input['action'] === 'emailuser') {
 	
 
 $emailuser = au_page('fa-envelope', 'primary', $email_user, '',
-    $errors
-    . '<form action="member.php" method="post">'
+    '<form action="member.php" method="post">'
     . '<input type="hidden" name="my_post_key" value="' . $mybb->post_code . '">'
     . '<input type="hidden" name="action" value="do_emailuser">'
     . '<input type="hidden" name="id" value="' . (int)$to_user['id'] . '">'
@@ -2549,7 +2599,7 @@ $emailuser = au_page('fa-envelope', 'primary', $email_user, '',
     .   '<button type="submit" class="btn btn-primary st-pill flex-grow-1"><i class="fa-solid fa-paper-plane me-2"></i>' . $lang->member['send_email'] . '</button>'
     .   '<a href="javascript:history.back()" class="btn btn-outline-secondary st-pill"><i class="fa-solid fa-xmark me-1"></i>' . $lang->member['cans'] . '</a>'
     . '</div>'
-    . '</form>', '', true);
+    . '</form>', '', true, $errors);
 
 
 

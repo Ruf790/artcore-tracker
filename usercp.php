@@ -3558,10 +3558,11 @@ if (!$mybb->input['action']) {
 if ($mybb->input['action'] === 'do_2fa' && $mybb->request_method === 'post') {
     verify_post_check($mybb->get_input('my_post_key'));
     require_once INC_PATH . '/functions_2fa.php';
+    require_once INC_PATH . '/functions_2fa_recovery.php';
     require_once INC_PATH . '/functions_loginattemptcheck.php';
 
     $uid  = (int)$CURUSER['id'];
-    $mode = $mybb->get_input('mode'); // 'enable' | 'disable' | 'confirm'
+    $mode = $mybb->get_input('mode'); // 'enable' | 'disable' | 'confirm' | 'regen_codes'
 
     // ── Notify the account owner of a 2FA status change ─────────────────────
     $notify_2fa_change = function (int $uid, bool $enabled) use ($db, $SITENAME, $lang): void {
@@ -3597,6 +3598,7 @@ if ($mybb->input['action'] === 'do_2fa' && $mybb->request_method === 'post') {
             $mybb->input['2fa_error'] = $lang->usercp['err_2fa_bad_password'];
         } else {
             totp_disable($uid);
+            recovery_delete_all($uid);
             $notify_2fa_change($uid, false);
             redirect('usercp.php?action=2fa', $lang->usercp['flash_2fa_disabled']);
         }
@@ -3616,7 +3618,23 @@ if ($mybb->input['action'] === 'do_2fa' && $mybb->request_method === 'post') {
         } else {
             totp_enable($uid, $secret);
             $notify_2fa_change($uid, true);
-            redirect('usercp.php?action=2fa', $lang->usercp['flash_2fa_enabled']);
+            // Резервные коды показываются ОДИН раз — сразу на этой странице, без redirect
+            $mybb->input['action']     = '2fa';
+            $show_recovery_codes       = recovery_generate($uid);
+            $show_recovery_codes_fresh = true;   // только что включили 2FA
+        }
+
+    } elseif ($mode === 'regen_codes') {
+        // Новые резервные коды: старые (и неиспользованные) перестают работать
+        if (!totp_is_enabled($uid)) {
+            redirect('usercp.php?action=2fa', $lang->usercp['err_2fa_not_enabled'] ?? 'Two-factor authentication is not enabled.');
+        }
+        if (!validate_password_from_uid($uid, $mybb->get_input('password'))) {
+            $mybb->input['action']    = '2fa';
+            $mybb->input['2fa_error'] = $lang->usercp['err_2fa_bad_password'];
+        } else {
+            $mybb->input['action'] = '2fa';
+            $show_recovery_codes   = recovery_generate($uid);
         }
 
     } elseif ($mode === 'enable') {
@@ -3630,6 +3648,10 @@ if ($mybb->input['action'] === 'do_2fa' && $mybb->request_method === 'post') {
 // ══════════════════════════════════════════════════════════════════════════
 if ($mybb->input['action'] === '2fa') {
     require_once INC_PATH . '/functions_2fa.php';
+    require_once INC_PATH . '/functions_2fa_recovery.php';
+
+    // Текст из usercp.lang.php или английский по умолчанию
+    $rl = static fn(string $k, string $d): string => (string)($lang->usercp[$k] ?? $d);
 
     $uid      = (int)$CURUSER['id'];
     $BASE     = htmlspecialchars($BASEURL, ENT_QUOTES, 'UTF-8');
@@ -3657,16 +3679,96 @@ if ($mybb->input['action'] === '2fa') {
         ? '<div class="st-notice st-soft-danger mb-3"><i class="fa-solid fa-triangle-exclamation"></i><div>' . htmlspecialchars($mybb->input['2fa_error']) . '</div></div>'
         : '';
 
+    // ── Recovery codes (shown once, right after enabling or regenerating) ─
+    if (!empty($show_recovery_codes) && is_array($show_recovery_codes)) {
+        $code_items = '';
+        foreach ($show_recovery_codes as $rc) {
+            $code_items .= '<li>' . htmlspecialchars((string)$rc, ENT_QUOTES, 'UTF-8') . '</li>';
+        }
+        $codes_json = json_encode(array_values($show_recovery_codes), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+        $file_name  = preg_replace('/[^A-Za-z0-9_-]+/', '-', (string)$SITENAME) . '-recovery-codes.txt';
+        $file_head  = sprintf($rl('rc_file_head', '%s — two-factor recovery codes for %s'), (string)$SITENAME, (string)$CURUSER['username'])
+                    . "\n" . $rl('rc_file_note', 'Each code works once. Keep them in a safe place.') . "\n\n";
+
+        $tfa_body = ucp_open('fa-key', 'success', $rl('lbl_rc_title', 'Recovery codes'),
+                $rl('hint_rc_sub', 'Use one of these codes to sign in if you lose access to your authenticator app.'))
+            . (!empty($show_recovery_codes_fresh)
+                ? '<div class="st-notice st-soft-success mb-3"><i class="fa-solid fa-circle-check fa-lg"></i><div><strong>'
+                  . $lang->usercp['lbl_2fa_enabled'] . '</strong></div></div>'
+                : '')
+            . '<div class="st-notice st-soft-info mb-3"><i class="fa-solid fa-circle-info"></i><div>'
+            .   '<strong>' . $rl('lbl_rc_keep_safe', 'Keep your recovery codes in a safe spot') . '</strong><br>'
+            .   $rl('hint_rc_keep_safe', 'If you lose your device and don\'t have the recovery codes, you will lose access to your account. Each code can be used only once. They are shown only now.')
+            . '</div></div>'
+            . ucp_sec_open('fa-key', 'success', $rl('lbl_rc_title', 'Recovery codes'))
+            .   '<ul class="tfa-rc-list">' . $code_items . '</ul>'
+            .   '<div class="d-flex flex-wrap justify-content-end gap-2 mt-3">'
+            .     '<button type="button" class="btn btn-outline-secondary st-pill" id="rcCopy"><i class="fa-solid fa-copy me-2"></i>' . $rl('btn_rc_copy', 'Copy') . '</button>'
+            .     '<button type="button" class="btn btn-success st-pill" id="rcDownload"><i class="fa-solid fa-download me-2"></i>' . $rl('btn_rc_download', 'Download') . '</button>'
+            .   '</div>'
+            . ucp_sec_close()
+            . '<div class="st-submitbar justify-content-end">'
+            .   '<a href="usercp.php?action=2fa" class="btn btn-success st-pill disabled" id="rcSaved" aria-disabled="true">'
+            .     '<i class="fa-solid fa-check me-2"></i>' . $rl('btn_rc_saved', 'I have saved my recovery codes') . '</a>'
+            . '</div>'
+            . ucp_close()
+            . '<style>'
+            .   '.tfa-rc-list{columns:2;column-gap:3rem;list-style:disc;margin:0 auto;padding:1.25rem 1.5rem 1.25rem 2.5rem;max-width:34rem;'
+            .     'background:var(--bs-tertiary-bg);border-radius:.5rem;font:600 1.15rem/2.2 ui-monospace,SFMono-Regular,Consolas,monospace;user-select:all}'
+            .   '@media (max-width:480px){.tfa-rc-list{columns:1}}'
+            . '</style>'
+            . '<script>(function(){'
+            .   'var codes=' . $codes_json . ',head=' . json_encode($file_head, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) . ',name=' . json_encode($file_name) . ';'
+            .   'var saved=document.getElementById("rcSaved");'
+            .   'function unlock(){saved.classList.remove("disabled");saved.removeAttribute("aria-disabled");}'
+            .   'document.getElementById("rcDownload").addEventListener("click",function(){'
+            .     'var b=new Blob([head+codes.join("\r\n")+"\r\n"],{type:"text/plain;charset=utf-8"});'
+            .     'var a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();'
+            .     'setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},500);unlock();});'
+            .   'document.getElementById("rcCopy").addEventListener("click",function(){'
+            .     'var t=codes.join("\n"),btn=this;'
+            .     '(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){btn.innerHTML=\'<i class="fa-solid fa-check me-2"></i>\'+' . json_encode($rl('btn_rc_copied', 'Copied'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) . ';unlock();},function(){});});'
+            . '})();</script>';
+
     // ── Enabled state ─────────────────────────────────────────────────────
-    if ($enabled && !$setup_mode) {
+    } elseif ($enabled && !$setup_mode) {
+        $rc_left  = recovery_count_left($uid);
+        $rc_badge = '<span class="st-badge ' . ($rc_left > 3 ? 'st-soft-success' : 'st-soft-danger') . ' ms-1">' . $rc_left . ' / ' . RECOVERY_CODES_COUNT . '</span>';
+        $rc_warn  = $rc_left === 0
+            ? '<div class="st-notice st-soft-danger mb-3"><i class="fa-solid fa-triangle-exclamation"></i><div>'
+              . $rl('hint_rc_none', 'You have no recovery codes. Generate them now — without them, losing your phone means losing your account.') . '</div></div>'
+            : ($rc_left <= 3
+                ? '<div class="st-notice st-soft-warning mb-3"><i class="fa-solid fa-triangle-exclamation"></i><div>'
+                  . $rl('hint_rc_low', 'Only a few recovery codes are left. Consider generating a new set.') . '</div></div>'
+                : '');
+
+        $rc_section = ucp_sec_open('fa-key', 'info', $rl('lbl_rc_title', 'Recovery codes'))
+            .   $rc_warn
+            .   '<p class="text-secondary">' . $rl('hint_rc_about', 'One-time codes to sign in if you lose access to your authenticator app.')
+            .     ' ' . $rl('lbl_rc_left', 'Unused codes:') . $rc_badge . '</p>'
+            .   '<form method="post" action="usercp.php" class="d-flex flex-wrap align-items-end gap-2">'
+            .     '<input type="hidden" name="action" value="do_2fa" />'
+            .     '<input type="hidden" name="mode" value="regen_codes" />'
+            .     '<input type="hidden" name="my_post_key" value="' . $postCode . '" />'
+            .     '<div class="st-field mb-0" style="max-width:20rem;">'
+            .       '<label class="st-label" for="rc_pwd"><i class="fa-solid fa-lock text-warning"></i>' . $lang->usercp['lbl_2fa_confirm_pwd'] . '</label>'
+            .       '<input type="password" id="rc_pwd" name="password" class="form-control" required autocomplete="current-password">'
+            .     '</div>'
+            .     '<button type="submit" class="btn btn-outline-primary st-pill"'
+            .       ' data-ags-confirm="' . htmlspecialchars_uni($rl('js_confirm_rc_regen', 'Generate new recovery codes? The old codes will stop working.')) . '">'
+            .       '<i class="fa-solid fa-rotate me-2"></i>' . $rl('btn_rc_regen', 'Generate new codes') . '</button>'
+            .   '</form>'
+            . ucp_sec_close();
+
         $tfa_body = ucp_open('fa-shield-halved', 'success', $lang->usercp['lbl_2fa_short'], $lang->usercp['hint_2fa_protected'])
             . '<div class="st-notice st-soft-success mb-3"><i class="fa-solid fa-circle-check fa-lg"></i>'
             .   '<div><strong>' . $lang->usercp['lbl_2fa_enabled'] . '</strong><br>' . $lang->usercp['hint_2fa_enabled'] . '</div></div>'
+            . $tfa_err
+            . $rc_section
             . '<form method="post" action="usercp.php">'
             . '<input type="hidden" name="action" value="do_2fa" />'
             . '<input type="hidden" name="mode" value="disable" />'
             . '<input type="hidden" name="my_post_key" value="' . $postCode . '" />'
-            . $tfa_err
             . ucp_sec_open('fa-shield-halved', 'success', $lang->usercp['lbl_2fa_short'])
             .   '<p class="text-secondary">' . $lang->usercp['hint_2fa_login_code'] . '</p>'
             .   '<div class="st-field" style="max-width:20rem;">'
