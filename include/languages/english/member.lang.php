@@ -9,6 +9,16 @@ if (!defined('IN_TRACKER'))
 $language['member'] = array
 (
 
+
+'hint_2fa_recovery'       => 'No access to your phone? Enter one of your recovery codes instead.',
+'lnk_2fa_use_recovery'    => 'Use a recovery code',
+'lnk_2fa_use_app'         => 'Use the code from the app',
+'lbl_2fa_attempts_left'   => 'Attempts left: {1}',
+'err_2fa_too_many'        => 'Too many wrong codes. Please sign in again.',
+'pm_2fa_recovery_subject' => 'Signed in with a recovery code',
+'pm_2fa_recovery_body'    => "Someone signed in to your account with a two-factor recovery code.\nIP: {1}\nTime: {2}\nUnused recovery codes left: {3}\n\nIf it was not you, change your password and generate new recovery codes in User CP → Two-factor authentication.",
+
+
 // ── General ──
 'permanent'       => 'Permanent',
 'title'           => 'View Profile: {1}',

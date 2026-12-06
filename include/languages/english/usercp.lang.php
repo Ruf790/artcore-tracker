@@ -8,6 +8,29 @@ if(!defined('IN_TRACKER'))
 $language['usercp'] = array 
 (
 
+
+
+'lbl_rc_title'        => 'Recovery codes',
+'hint_rc_sub'         => 'Use one of these codes to sign in if you lose access to your authenticator app.',
+'lbl_rc_keep_safe'    => 'Keep your recovery codes in a safe spot',
+'hint_rc_keep_safe'   => 'If you lose your device and don\'t have the recovery codes, you will lose access to your account. Each code can be used only once. They are shown only now.',
+'btn_rc_copy'         => 'Copy',
+'btn_rc_copied'       => 'Copied',
+'btn_rc_download'     => 'Download',
+'btn_rc_saved'        => 'I have saved my recovery codes',
+'rc_file_head'        => '%s — two-factor recovery codes for %s',
+'rc_file_note'        => 'Each code works once. Keep them in a safe place.',
+'hint_rc_about'       => 'One-time codes to sign in if you lose access to your authenticator app.',
+'lbl_rc_left'         => 'Unused codes:',
+'hint_rc_none'        => 'You have no recovery codes. Generate them now — without them, losing your phone means losing your account.',
+'hint_rc_low'         => 'Only a few recovery codes are left. Consider generating a new set.',
+'btn_rc_regen'        => 'Generate new codes',
+'js_confirm_rc_regen' => 'Generate new recovery codes? The old codes will stop working.',
+'err_2fa_not_enabled' => 'Two-factor authentication is not enabled.',
+
+
+
+
 'error_invalidforum' => 'Invalid forum',
 
 'confirm_deletion'	=>	 'Confirm Delete',
