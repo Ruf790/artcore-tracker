@@ -2248,6 +2248,7 @@ CREATE TABLE IF NOT EXISTS `2fa_pending` (
   `remember`   VARCHAR(8)   NOT NULL DEFAULT '',
   `url`        VARCHAR(512) NOT NULL DEFAULT '',
   `created_at` INT UNSIGNED NOT NULL DEFAULT 0,
+  `attempts`   TINYINT UNSIGNED NOT NULL DEFAULT 0,
   PRIMARY KEY (`token`),
   KEY `uid` (`uid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -3476,6 +3477,17 @@ CREATE TABLE IF NOT EXISTS `users` (
   KEY `uploaded` (`uploaded`),
   KEY `added` (`added`),
   KEY `usergroup` (`usergroup`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+CREATE TABLE IF NOT EXISTS `user_2fa_recovery` (
+  `id`         INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `uid`        INT UNSIGNED NOT NULL,
+  `code_hash`  VARCHAR(255) CHARACTER SET ascii NOT NULL,
+  `created_at` INT UNSIGNED NOT NULL DEFAULT 0,
+  `used_at`    INT UNSIGNED NULL DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_uid_unused` (`uid`, `used_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 
