@@ -1773,6 +1773,31 @@ if ($mybb->input['action'] === 'profile') {
         default      => '<span class="badge bg-danger"><i class="bi bi-x-circle me-1"></i>' . hsafe($lang->member['lbl_ratio_poor']) . '</span>',
     };
 
+    // Реальный рейтинг из snatched (SUM up/down) — анти-чит сверка, дополняет xfer_audit.
+    // Только стафф и сам владелец: фрилич занижает реальный (snatched.downloaded пишет
+    // сырой объём), публике показывать нельзя. Значение приблизительное (бонусы, админ-
+    // правки, удалённые раздачи в users.uploaded, но не в snatched).
+    $real_ratio_html = '';
+    if ($SameUser || $IsStaff) {
+        $rq = $db->sql_query_prepared("SELECT SUM(uploaded) AS ru, SUM(downloaded) AS rd FROM snatched WHERE userid = ?", [$uid]);
+        $rr = $rq ? $db->fetch_array($rq) : null;
+        $rup = (int)($rr['ru'] ?? 0);
+        $rdn = (int)($rr['rd'] ?? 0);
+        if ($rdn > 0) {
+            $real_ratio_val = $rup / $rdn;
+            $real_ratio_str = number_format($real_ratio_val, 2);
+        } else {
+            $real_ratio_val = $rup > 0 ? 999 : 0;
+            $real_ratio_str = $rup > 0 ? '∞' : '0.00';
+        }
+        $rr_tone = $real_ratio_val >= 1.0 ? 'success' : ($real_ratio_val >= 0.5 ? 'warning' : 'danger');
+        $real_ratio_html = '<div class="st-meta mt-1" title="' . hsafe((string)($lang->member['tip_real_ratio'] ?? 'From snatched (SUM up/down). Approximate; freeleech lowers it. Staff/owner only.')) . '">'
+            . '<i class="fa-solid fa-magnifying-glass-chart me-1"></i>'
+            . hsafe((string)($lang->member['lbl_real_ratio'] ?? 'Real')) . ': '
+            . '<span class="text-' . $rr_tone . ' fw-bold">' . $real_ratio_str . '</span>'
+            . ' <span class="text-muted">(' . mksize($rup) . ' / ' . mksize($rdn) . ')</span></div>';
+    }
+
     // Timezone / dates
     $memprofile['timezone'] = (float)$memprofile['timezone'];
     if ($memprofile['dst'] == 1) {
@@ -2266,7 +2291,7 @@ $modoptions = '<section class="st-card mb-3">'
   <!-- KPI tiles -->
   <div class="pf-kpis mb-3">
     ' . $pf_kpi('fa-scale-balanced', $ratio_tone, '<span class="text-' . $ratio_tone . '">' . $ratio . '</span>', hsafe($lang->member['lbl_ratio']),
-            '<span class="st-badge st-soft-' . $ratio_tone . ' mt-1">' . hsafe($ratio_text) . '</span>') . '
+            '<span class="st-badge st-soft-' . $ratio_tone . ' mt-1">' . hsafe($ratio_text) . '</span>' . $real_ratio_html) . '
     ' . $pf_kpi('fa-cloud-arrow-up', 'success', $uploaded, hsafe($lang->member['lbl_uploaded']), $pf_bar($uploaded_percent, 'success')) . '
     ' . $pf_kpi('fa-cloud-arrow-down', 'danger', $downloaded, hsafe($lang->member['lbl_downloaded']), $pf_bar($downloaded_percent, 'danger')) . '
     ' . $pf_kpi('fa-circle-check', 'primary', $times_completed_total, hsafe($lang->member['lbl_snatched']), $claims_line) . '

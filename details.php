@@ -174,15 +174,6 @@ function getHealthPercentage(mixed $seeders, mixed $leechers): int
     return $total === 0 ? 0 : (int)round(($seeders / $total) * 100);
 }
 
-function getLeecherPercentage(mixed $seeders, mixed $leechers): int
-{
-    $seeders  = (int)$seeders;
-    $leechers = (int)$leechers;
-    $total    = $seeders + $leechers;
-
-    return $total === 0 ? 0 : (int)round(($leechers / $total) * 100);
-}
-
 function dtFileType(string $filename): string
 {
     $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
@@ -459,6 +450,10 @@ if ($torrent2['type'] == 's') {
         $torrent2["categoryname"] = '<a href="' . $seolink . '" target="_self" alt="' . htmlspecialchars_uni($parentcategory) . '" title="' . htmlspecialchars_uni($parentcategory) . '">' . htmlspecialchars_uni($parentcategory) . '</a>'
                                   . ' <i class="fa-solid fa-chevron-right small text-body-secondary"></i> '
                                   . '<a href="' . $seolink2 . '" target="_self" alt="' . htmlspecialchars_uni($torrent2['categoryname']) . '" title="' . htmlspecialchars_uni($torrent2['categoryname']) . '">' . htmlspecialchars_uni($torrent2['categoryname']) . '</a>';
+    } else {
+        // Родитель не найден в кэше: раньше название выводилось как есть, без экранирования и ссылки
+        $seolink2 = get_category_link($torrent2['categoryid']);
+        $torrent2["categoryname"] = '<a href="' . $seolink2 . '" target="_self" title="' . htmlspecialchars_uni((string)$torrent2['categoryname']) . '">' . htmlspecialchars_uni((string)$torrent2['categoryname']) . '</a>';
     }
 } else {
     $seolink2 = get_category_link($torrent2['categoryid']);
@@ -504,7 +499,6 @@ echo commenttable_assets();
 
 
 // ── Hit & Run warning ───────────────────────────────────────────────────────
-$gigs = $CURUSER['downloaded'] / (1024 * 1024 * 1024);
 $warning_message = '';
 
 if ($hitrun == 'yes') {
@@ -521,9 +515,6 @@ if ($hitrun == 'yes') {
     </div>';
     }
 }
-
-$sratio = $Torrent['leechers'] > 0 ? $Torrent['seeders'] / $Torrent['leechers'] : 1;
-$lratio = $Torrent['seeders'] > 0 ? $Torrent['leechers'] / $Torrent['seeders'] : 1;
 
 // ── Rating data ─────────────────────────────────────────────────────────────
 // Один запрос: среднее, число голосов и оценка текущего пользователя
@@ -656,7 +647,8 @@ if (!$threadcount) {
 } else {
     $multipage = '';
     $page      = 1;
-    $perpage   = $ts_perpage;
+    // ts_perpage = 0 в настройках раньше давал DivisionByZeroError ниже: защита стояла на $ts_perpage, а делили на $perpage
+    $perpage   = (int)$ts_perpage > 0 ? (int)$ts_perpage : 20;
 
     if (isset($mybb->input['page']) && $mybb->input['page'] != "last") {
         $page = (int)$mybb->input['page'];
@@ -694,18 +686,7 @@ if (!$threadcount) {
     }
 
     $upper       = $start + $perpage;
-    $postcounter = "";
-
-    if (!$postcounter) {
-        if ($page > 1) {
-            if (!$ts_perpage || (int)$ts_perpage < 1) {
-                $ts_perpage = 20;
-            }
-            $postcounter = $ts_perpage * ($page - 1);
-        } else {
-            $postcounter = 0;
-        }
-    }
+    $postcounter = $page > 1 ? $perpage * ($page - 1) : 0;
 
     $multipage = multipage((int)$postcount, (int)$perpage, (int)$page, str_replace("{id}", (string)$id, TORRENT_URL_PAGED));
 
@@ -776,23 +757,16 @@ if (!$threadcount) {
                        . $dt_pager;
 }
 
-$rowspan = 9;
-$reseed  = '';
-
-if ($Torrent['seeders'] == 0) {
-    $reseed = '
-    <tr>
-        <td style="padding-left: 5px;" class="trow2" valign="top" width="147">' . $lang->details['askreseed'] . '</td>
-        <td valign="top" style="padding-left: 5px;">' . ags_fmt($lang->details['askreseed2'], (int)$id) . '</td>
-    </tr>';
-    $rowspan++;
-}
-
 if (isset($_GET['cerror'])) {
     switch ($_GET['cerror']) {
         case 1:  $cerror = $lang->global['notorrentid']; break;
         case 2:  $cerror = $lang->global['dontleavefieldsblank']; break;
-        case 3:  $cerror = sprintf($lang->global['flooderror'], $usergroups['floodlimit'], $lang->comment['floodcomment'], "-"); break;
+        case 3:
+            if (empty($lang->comment)) {
+                $lang->load('comment');   // details.php сам этот ланг не грузит
+            }
+            $cerror = sprintf($lang->global['flooderror'], $usergroups['floodlimit'], $lang->comment['floodcomment'] ?? '', "-");
+            break;
         default: $cerror = $lang->global['error']; break;
     }
 }
@@ -1053,7 +1027,8 @@ if ($dt_mi_res && ($dt_mi_row = $db->fetch_array($dt_mi_res))) {
     $dt_mi_text  = trim((string)$dt_mi_row['mediainfo']);
     $dt_mi_found = mi_find($dt_mi_text);
 }
-$dt_mi_in_descr = $dt_mi_found === null ? mi_find($dt_descr_raw) : null;
+// В описании ищем всегда: если MediaInfo есть и в поле, и в описании, раньше из описания он не вырезался и показывался дважды
+$dt_mi_in_descr = mi_find($dt_descr_raw);
 $dt_mi_found  ??= $dt_mi_in_descr;
 
 if ($dt_mi_found !== null) {
@@ -1157,7 +1132,7 @@ if (!empty($screenshots)) {
         <button class="nav-link" id="screen-tab" data-bs-toggle="tab"
                 data-bs-target="#screen" type="button" role="tab"
                 aria-controls="screen" aria-selected="false">
-            <i class="fa-solid fa-images"></i>' . htmlspecialchars($lang->details['tab_screens']) . ' (' . count($screenshots) . ')
+            <i class="fa-solid fa-images"></i>' . htmlspecialchars($lang->details['tab_screens']) . ' (' . $dt_shot_n . ')
         </button>
     </li>';
 
@@ -1309,7 +1284,18 @@ if ((int)$Torrent['owner'] === (int)$CURUSER['id'] || !empty($is_mod)) {
     }
 }
 
+// ── Субтитры (блок на странице раздачи) ───────────────────────────────────
+require_once INC_PATH . '/functions_subtitles.php';
+$lang->load('subtitles');
+$dt_subtitles = render_subtitles_block($db, (int)$id, $Torrent, $CURUSER, $is_mod, $lang, $BASEURL, $mybb->post_code);
+
 // ── Main layout ─────────────────────────────────────────────────────────────
+// id аплоадера для кнопки «Пожаловаться»: на анонимной раздаче его видят только владелец и стафф,
+// иначе он читается в исходном коде страницы. Владельца жалобы takereport.php должен брать по id торрента.
+$dt_report_uid = ($Torrent['anonymous'] === 'yes' && !$is_mod && (int)$Torrent['owner'] !== (int)$CURUSER['id'])
+    ? 0
+    : (int)$Torrent['owner'];
+
 $ags_health    = getHealthPercentage($Torrent['seeders'], $Torrent['leechers']);
 $ags_health_c  = getHealthColor($Torrent['seeders'], $Torrent['leechers']);
 $ags_numfiles  = (int)$Torrent['numfiles'];
@@ -1506,7 +1492,7 @@ $details = '
                     data-bs-toggle="modal" data-bs-target="#reportModal"
                     data-report-type="torrent"
                     data-report-id="' . $id . '"
-                    data-report-userid="' . $Torrent['owner'] . '"
+                    data-report-userid="' . $dt_report_uid . '"
                     data-report-name="' . htmlspecialchars($Torrent['name'] ?? $lang->details['lbl_torrent_fallback']) . '"
                     title="' . htmlspecialchars($lang->details['tip_report_torrent'], ENT_QUOTES) . '"
                     aria-label="' . htmlspecialchars($lang->details['tip_report_torrent'], ENT_QUOTES) . '">
@@ -1593,7 +1579,7 @@ $details = '
                         <i class="fa-solid fa-users"></i>' . htmlspecialchars(ags_fmt($lang->details['tab_peers'], ts_nf($Torrent['seeders'] + $Torrent['leechers']))) . '
                     </button>
                 </li>
-                ' . ((int)$Torrent['seeders'] === 0 && $CURUSER ? '
+                ' . ((int)$Torrent['seeders'] === 0 && (int)$Torrent['times_completed'] > 0 && $CURUSER ? '
                 <li class="nav-item ms-auto">
                     <form method="post" action="' . $BASEURL . '/takereseed.php" class="m-0"
                           onsubmit="return confirm(' . htmlspecialchars(json_encode($lang->details['confirm_reseed'], $ags_json_flags), ENT_QUOTES) . ')">
@@ -1703,6 +1689,8 @@ $details = '
     ' . $ShowTLINK . '
     ' . $SimilarTorrents . '
 
+    ' . $dt_subtitles . '
+
     <!-- Comments -->
     <div class="dt-comments" id="dt-comments">
         ' . $showcommenttable . '
@@ -1734,7 +1722,7 @@ $details = '
                             data-bs-toggle="modal" data-bs-target="#reportModal"
                             data-report-type="torrent"
                             data-report-id="' . $id . '"
-                            data-report-userid="' . $Torrent['owner'] . '"
+                            data-report-userid="' . $dt_report_uid . '"
                             data-report-name="' . htmlspecialchars($Torrent['name'] ?? $lang->details['lbl_torrent_fallback']) . '"
                             title="' . htmlspecialchars($lang->details['tip_report_torrent'], ENT_QUOTES) . '"
                             aria-label="' . htmlspecialchars($lang->details['tip_report_torrent'], ENT_QUOTES) . '"><i class="fa-solid fa-flag"></i></button>
@@ -1769,8 +1757,8 @@ $details = '
 echo '
 ' . ($is_mod ? '
 <script type="text/javascript">
-    l_updated = "' . $lang->global['imgupdated'] . '";
-    l_refresh = "' . $lang->global['refresh'] . '";
+    l_updated = ' . json_encode((string)($lang->global['imgupdated'] ?? ''), $ags_json_flags) . ';
+    l_refresh = ' . json_encode((string)($lang->global['refresh'] ?? ''), $ags_json_flags) . ';
 </script>' : '');
 
 echo $details;

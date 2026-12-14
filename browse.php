@@ -35,6 +35,17 @@ if (!empty($_SERVER['QUERY_STRING'])) {
 
 $is_mod = is_mod($usergroups);
 
+// browse.php не принимает массивы в параметрах: ?sort[]=x и т.п. раньше роняли
+// страницу (TypeError в trim()/htmlspecialchars()/array_key_exists() -> 500).
+foreach ([&$_GET, &$_POST] as &$agsInput) {
+    foreach ($agsInput as $agsKey => $agsVal) {
+        if (!is_string($agsVal)) {
+            unset($agsInput[$agsKey]);
+        }
+    }
+}
+unset($agsInput, $agsKey, $agsVal);
+
 
 $category = (int)($_POST['category'] ?? $_GET['category'] ?? 0);
 $keywords = $_POST['keywords'] ?? $_GET['keywords'] ?? '';
@@ -68,7 +79,9 @@ if ($__F_START < get_date_time() && $__F_END > get_date_time()) {
     
     switch($__FLSTYPE) {
         case 'freeleech':
-            $___notice = '
+            // <link> идёт вместе с плашкой (выводится после stdhead()), а не echo
+            // до stdhead() - иначе он печатался перед <!DOCTYPE> (quirks mode)
+            $___notice = '<link href="' . $BASEURL . '/include/templates/default/style/messagess.css" rel="stylesheet">
             <br><br>
             <div class="container md">
             <div class="card error-card4 fade show">
@@ -85,11 +98,12 @@ if ($__F_START < get_date_time() && $__F_END > get_date_time()) {
             </div>';
 
             $_freelechmod = true;
-            echo '<link href="' . $BASEURL . '/include/templates/default/style/messagess.css" rel="stylesheet">';
             break;
 
         case 'silverleech':
-            $___notice = '
+            // <link> идёт вместе с плашкой (выводится после stdhead()), а не echo
+            // до stdhead() - иначе он печатался перед <!DOCTYPE> (quirks mode)
+            $___notice = '<link href="' . $BASEURL . '/include/templates/default/style/messagess.css" rel="stylesheet">
             <br><br>
             <div class="container md">
             <div class="card error-card4 fade show">
@@ -107,11 +121,12 @@ if ($__F_START < get_date_time() && $__F_END > get_date_time()) {
 
             $_silverleechmod = true;
             
-            echo '<link href="' . $BASEURL . '/include/templates/default/style/messagess.css" rel="stylesheet">';
             break;
 
         case 'doubleupload':
-            $___notice = '
+            // <link> идёт вместе с плашкой (выводится после stdhead()), а не echo
+            // до stdhead() - иначе он печатался перед <!DOCTYPE> (quirks mode)
+            $___notice = '<link href="' . $BASEURL . '/include/templates/default/style/messagess.css" rel="stylesheet">
             <br><br>
             <div class="container md">
             <div class="card error-card4 fade show">
@@ -129,7 +144,6 @@ if ($__F_START < get_date_time() && $__F_END > get_date_time()) {
 
             $_x2mod = true;
             
-            echo '<link href="' . $BASEURL . '/include/templates/default/style/messagess.css" rel="stylesheet">';
             break;
     }
 } elseif ($bdayreward === 'yes' && $bdayrewardtype) {
@@ -246,11 +260,11 @@ $categories = '
 <table>
 <tbody>
 	<tr>
+	<td class="p-0">
 	<div class="card-header bg-gradient bg-primary text-white py-2 px-3">
-            
         <i class="fas fa-th-large me-2"></i>'.$lang->browse['tcategory'].'
-            
-        </div>			
+        </div>
+	</td>
 	</tr>
 	
 	<tr>
@@ -264,6 +278,7 @@ $categories = '
 
 
 $catIconMap = [];
+$catName = $lang->browse['lbl_crumb_all'];
 if (($rows = count($_categoriesC)) > 0) {
     foreach ($_categoriesC as $c) {
         $catIconMap[$c['id']] = $c['icon'];
@@ -289,7 +304,7 @@ $categories .= '
             </a>
         </div>
 
-        <div class="ms-2" style="width: ' . $tracker_cats_width . 'px;">
+        <div class="ms-2">
 
             <span id="category' . $c['id'] . '"' . (
                 (isset($category) && $category === $c['id']) ||
@@ -320,7 +335,6 @@ $categories .= '
 
     // Имя выбранной категории для хлебных крошек - ищем, пока массив
     // ещё не очищен ниже.
-    $catName = $lang->browse['lbl_crumb_all'];
     if ($category) {
         foreach ($_categoriesC as $c) {
             if ((int)$c['id'] === $category) {
@@ -353,6 +367,10 @@ $categories .= '
 
 require_once INC_PATH . '/functions_category.php';
 $catdropdown = ts_category_list('category', ($category ?? ''), '<option value="0" style="color: gray;">' . $lang->browse['alltypes'] . '</option>', 'categories');
+// Отдельный список для «Переместить в…» в модалке модерации: свой id (раньше оба были
+// id="categories"), без пункта «Все типы» и без предвыбора текущего фильтра.
+// value="0" остаётся заглушкой - browse-moderation.js не даст применить move с ней.
+$catdropdownMove = ts_category_list('category', 0, '<option value="0" selected="selected" style="color: gray;">' . htmlspecialchars_uni((string)($lang->browse['opt_choose_category'] ?? '— Choose category —')) . '</option>', 'movecategory');
 
 
 
@@ -492,9 +510,20 @@ $size_min_val    = ($size_min !== '') ? (int)$size_min : null;
 $size_max_val    = ($size_max !== '') ? (int)$size_max : null;
 $min_seeders_val = ($min_seeders !== '') ? (int)$min_seeders : null;
 
+// Подпись типа поиска из ланга ("Аплоадер"), а не внутреннее значение (t_uploader)
+$searchTypeLabels = [
+    't_name'        => $lang->browse['t_name'],
+    't_description' => $lang->browse['t_description'],
+    't_tags'        => $lang->browse['opt_tags'],
+    't_uploader'    => $lang->browse['t_uploader'],
+    't_genre'       => $lang->browse['t_genre'],
+];
+$searchTypeLabel = htmlspecialchars_uni((string)($searchTypeLabels[$search_type] ?? $search_type));
+
 $activeFilters = [];
 if ($category) {
-    $activeFilters[] = ['label' => sprintf($lang->browse['flt_category'], $category), 'param' => 'category'];
+    // Имя категории, а не её id ("Категория: Фильмы", а не "Категория: 7")
+    $activeFilters[] = ['label' => sprintf($lang->browse['flt_category'], htmlspecialchars_uni((string)$catName)), 'param' => 'category'];
 }
 if ($size_min_val) {
     $activeFilters[] = ['label' => sprintf($lang->browse['flt_size_min'], mksize($size_min_val)), 'param' => 'size_min'];
@@ -509,7 +538,7 @@ if ($keywords !== '') {
     $activeFilters[] = ['label' => sprintf($lang->browse['flt_search'], htmlspecialchars_uni($keywords)), 'param' => 'keywords'];
 }
 if ($search_type !== '' && $search_type !== 't_both') {
-    $activeFilters[] = ['label' => sprintf($lang->browse['flt_type'], htmlspecialchars_uni($search_type)), 'param' => 'search_type'];
+    $activeFilters[] = ['label' => sprintf($lang->browse['flt_type'], $searchTypeLabel), 'param' => 'search_type'];
 }
 if ($special_search !== '') {
     $activeFilters[] = ['label' => sprintf($lang->browse['flt_special'], htmlspecialchars_uni($special_search)), 'param' => 'special_search'];
@@ -634,6 +663,11 @@ if ($smartBrowse) {
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4 smart-browse-heading">
           <div><div class="smart-eyebrow">' . $lang->browse['sec_discover'] . '</div><h4 class="mb-1"><i class="fa-solid fa-wand-magic-sparkles me-2"></i>' . $lang->browse['sec_quick_filters'] . '</h4>
           <small>' . $lang->browse['hint_quick_filters'] . '</small></div>
+          <!-- Переключатель вида: JS внизу страницы ищет эти кнопки - без них карточки не работали -->
+          <div class="btn-group smart-view-switch" role="group">
+            <button type="button" class="btn btn-sm btn-primary" id="smartViewTable" aria-pressed="true"><i class="fa-solid fa-table-list me-1"></i>' . htmlspecialchars_uni((string)($lang->browse['btn_view_table'] ?? 'Table')) . '</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" id="smartViewCards" aria-pressed="false"><i class="fa-solid fa-grip me-1"></i>' . htmlspecialchars_uni((string)($lang->browse['btn_view_cards'] ?? 'Cards')) . '</button>
+          </div>
         </div>
         
         <div class="smart-filter-label">' . $lang->browse['sec_qf_quick'] . '</div>
@@ -816,6 +850,8 @@ if ($keywords && $search_type) {
     }
 
     if ($keywords) {
+        // % и _ из запроса ищутся буквально, а не как шаблоны LIKE
+        $likeKw = '%' . addcslashes($keywords, '\\%_') . '%';
         switch ($search_type) {
             case 't_name':
                 if ($fulltextsearch === 'yes') {
@@ -823,7 +859,7 @@ if ($keywords && $search_type) {
                     $extra_params[] = $keywords;
                 } else {
                     $extraquery[] = "(t.name LIKE ?)";
-                    $extra_params[] = "%" . $keywords . "%";
+                    $extra_params[] = $likeKw;
                 }
                 break;
                 
@@ -833,7 +869,7 @@ if ($keywords && $search_type) {
                     $extra_params[] = $keywords;
                 } else {
                     $extraquery[] = "(t.descr LIKE ?)";
-                    $extra_params[] = "%" . $keywords . "%";
+                    $extra_params[] = $likeKw;
                 }
                 break;
                 
@@ -843,7 +879,7 @@ if ($keywords && $search_type) {
                     $extra_params[] = $keywords;
                 } else {
                     $extraquery[] = "(t.tags LIKE ?)";
-                    $extra_params[] = "%" . $keywords . "%";
+                    $extra_params[] = $likeKw;
                 }
                 break;
                 
@@ -854,8 +890,8 @@ if ($keywords && $search_type) {
                     $extra_params[] = $keywords;
                 } else {
                     $extraquery[] = "(t.name LIKE ? OR t.descr LIKE ?)";
-                    $extra_params[] = "%" . $keywords . "%";
-                    $extra_params[] = "%" . $keywords . "%";
+                    $extra_params[] = $likeKw;
+                    $extra_params[] = $likeKw;
                 }
                 break;
                 
@@ -873,8 +909,10 @@ if ($keywords && $search_type) {
                         $extraquery[] = "t.anonymous != 'yes'";
                     }
                 } else {
-                    $extraquery[] = "t.owner = ?";
-                    $extra_params[] = $OrjKeywords;
+                    // Пользователь не найден - пустой результат. Раньше строка уходила
+                    // в t.owner = ?, и число в поиске («5») показывало торренты юзера
+                    // с id 5, включая анонимные.
+                    $extraquery[] = '1 = 0';
                 }
                 break;
                 
@@ -884,7 +922,7 @@ if ($keywords && $search_type) {
                     $extra_params[] = $keywords;
                 } else {
                     $extraquery[] = "(t.t_link LIKE ?)";
-                    $extra_params[] = "%" . $keywords . "%";
+                    $extra_params[] = $likeKw;
                 }
                 break;
         }
@@ -918,9 +956,6 @@ if ($category) {
 
 
 
-if ($special_search) {
-    $Links[] = 'special_search=' . urlencode($special_search);
-}
 
 
 
@@ -1012,8 +1047,6 @@ if (count($extraquery) > 0) {
     $WHERE .= ' AND ' . implode(' AND ', $extraquery);
     $params = array_merge($params, $extra_params);
     $Links[] = 'do=search';
-    $Links[] = 'keywords=' . urlencode($keywords);
-    $Links[] = 'search_type=' . urlencode($search_type);
 }
 
 
@@ -1101,7 +1134,7 @@ $SearchTorrent = str_replace(
 
 $resultsCountHtml = '<p class="text-muted small mb-2 mt-2">'
     . '<i class="bi bi-funnel me-1"></i> ' . sprintf($lang->browse['res_found'], '<strong>' . $threadcount . '</strong>')
-    . ($search_type !== '' && $search_type !== 't_both' ? ' · ' . sprintf($lang->browse['res_by'], '<em>' . htmlspecialchars_uni($search_type) . '</em>') : '')
+    . ($search_type !== '' && $search_type !== 't_both' ? ' · ' . sprintf($lang->browse['res_by'], '<em>' . $searchTypeLabel . '</em>') : '')
     . ($daysprune > 0 ? ' · <em>' . htmlspecialchars_uni($daysprune_options[$daysprune] ?? sprintf($lang->browse['flt_last_n_days'], $daysprune)) . '</em>' : '')
     . '</p>';	
 	
@@ -1111,7 +1144,8 @@ if (!$torrentsperpage || $torrentsperpage < 1) {
     $torrentsperpage = 20;
 }
 
-$perpage = (int)$torrentsperpage;
+// Верхний предел: иначе torrentsperpage = 100000 в профиле выгружает весь каталог одним запросом
+$perpage = min((int)$torrentsperpage, 100);
 
 if (isset($mybb->input['page']) && (int)$mybb->input['page'] > 0) {
     $page = (int)$mybb->input['page'];
@@ -1127,16 +1161,17 @@ if (isset($mybb->input['page']) && (int)$mybb->input['page'] > 0) {
     $page = 1;
 }
 
-$end = $start + $perpage;
-$lower = $start + 1;
-$upper = $end;
-
-if ($upper > $threadcount) {
-    $upper = $threadcount;
-}
-
+// $page_url - только фильтры: к нему render_sort_header() сам дописывает sort/dir.
+// Пагинация и return_address модерации получают ещё и текущую сортировку -
+// раньше на 2-й странице сортировка сбрасывалась.
 $page_url = $BASEURL . '/browse.php?' . (is_array($Links) && count($Links) > 0 ? implode('&amp;', $Links) : '');
-$multipage = multipage($threadcount, $perpage, $page, $page_url);
+$LinksSorted = $Links;
+if ($sortBy !== null) {
+    $LinksSorted[] = 'sort=' . $sortBy;
+    $LinksSorted[] = 'dir=' . $sortDir;
+}
+$page_url_sorted = $BASEURL . '/browse.php?' . implode('&amp;', $LinksSorted);
+$multipage = multipage($threadcount, $perpage, $page, $page_url_sorted);
 
 // Ссылка-заголовок с индикатором направления сортировки (стрелка вверх/вниз),
 // сохраняет все активные фильтры из $page_url. Первый клик по колонке -
@@ -1160,64 +1195,19 @@ function render_sort_header(string $label, string $col, string $pageUrl, ?string
 
 
 
-$ListTorrents = '
-' . ($is_mod ? '
+// Форма модерации теперь оборачивает всю таблицу целиком (открывается до
+// <table>, закрывается в $bedit после неё). Раньше <form>, <div id="listtorrents">
+// и второй скрытый <thead> вставлялись внутрь <tbody>, а таблица закрывалась
+// дважды - браузер «чинил» DOM как придётся.
+$modFormOpen = $is_mod ? '
 <form method="post" action="' . $BASEURL . '/admin/index.php?act=manage_torrents" name="manage_torrents" id="manage_torrents">
 <input type="hidden" name="do" value="update" />
 <input type="hidden" name="my_post_key" value="' . $mybb->post_code . '" />
 <input type="hidden" name="return" value="yes" />
-<input type="hidden" name="return_address" value="' . $BASEURL . '/browse.php?page=' . (int)($_GET['page'] ?? 0) . '&amp;' . 
-    (!empty($Links) ? implode('&amp;', $Links) : '') . '" />
-' : '') . '
+<input type="hidden" name="return_address" value="' . $BASEURL . '/browse.php?page=' . (int)$page . '&amp;' . implode('&amp;', $LinksSorted) . '" />
+' : '';
 
-<div id="listtorrents">
-
-<thead style="display:none">
-
-
-<tr>
-		<td>
-		</td>
-		
-		<td>
-		' . render_sort_header($lang->browse['hdr_name'], 'name', $page_url, $sortBy, $sortDir) . '
-		</td>
-		
-		<td class="text-center">
-		' . render_sort_header($lang->browse['sortby6'], 'size', $page_url, $sortBy, $sortDir) . '
-		</td>
-
-		<td class="text-center">
-	    ' . render_sort_header($lang->browse['sortby7'], 'snatched', $page_url, $sortBy, $sortDir) . '
-		</td>
-		
-		<td class="text-center">
-		' . render_sort_header($lang->browse['sortby4'], 'seeders', $page_url, $sortBy, $sortDir) . '
-		</td>
-		
-		<td class="text-center">
-		' . render_sort_header($lang->browse['sortby5'], 'leechers', $page_url, $sortBy, $sortDir) . '
-		</td>
-		
-		<td>
-		' . $lang->browse['sortby8'] . '
-		</td>
-	
-	
-	
-    ' . ($is_mod ? '
-    <th class="thead text-center">
-        <div class="form-check form-switch">
-            <input 
-                class="form-check-input" 
-                type="checkbox" 
-                id="checkAllSwitch"
-                role="switch" />
-        </div>
-    </th>' : '') . '
-</tr>
-</thead>
-<tbody>';
+$ListTorrents = '';
 
 
 
@@ -1272,6 +1262,7 @@ if ($TotalTorrents && count($TotalTorrents))
     
 	
     $worked = 0;
+    $count = 0;   // счётчик строк (раньше продолжал считать после цикла категорий)
     foreach($TotalTorrents as $Torrent) {
         
 
@@ -1295,7 +1286,7 @@ if ($TotalTorrents && count($TotalTorrents))
         
        	
 
-		$torrentPeersLink = get_torrent_link($Torrent['id']) . (str_contains(get_torrent_link($Torrent['id']), '?') ? '&' : '?') . 'tab=peers';
+		$torrentPeersLink = $SEOLink . (str_contains($SEOLink, '?') ? '&' : '?') . 'tab=peers';
 
 		$d_link = '<a href="' . get_download_link($Torrent['id']) . '" class="badge-popover download-popover" 
            data-bs-toggle="popover" data-bs-placement="top" 
@@ -1435,7 +1426,6 @@ $total_peers = $s + $l;
 
 
 
-$torrentPeersLinkRow = get_torrent_link($Torrent['id']) . (str_contains(get_torrent_link($Torrent['id']), '?') ? '&' : '?') . 'tab=peers';
 $isAlreadySnatched = isset($already_snatched_ids[(int)$Torrent['id']]);
 
 $ListTorrentsss = '
@@ -1447,7 +1437,7 @@ $ListTorrentsss = '
 
 <!-- Category Icon + Poster -->
 <td class="torrent-poster-cell">
-    <a href="'.$SEOLinkC.'" class="category-icon-link" data-tooltip="'.$Torrent['catname'].'">
+    <a href="'.$SEOLinkC.'" class="category-icon-link" data-tooltip="'.htmlspecialchars_uni((string)$Torrent['catname']).'">
         <i class="'.$categoryIcon.' category-icon-small"></i>
     </a>
     <a href="'.$SEOLink.'" class="poster-link" '.$poster_zoom.'>
@@ -1462,8 +1452,8 @@ $ListTorrentsss = '
            class="torrent-name-link"
            data-tooltip="'.$zax.'">
            '.(!empty($keywords) ? 
-               highlight(htmlspecialchars_uni($keywords), cutename($Torrent['name'])) : 
-               cutename($Torrent['name'])).'
+               highlight(htmlspecialchars_uni($keywords), $zax) : 
+               $zax).'
         </a>
         <div class="torrent-actions-inline">
             '.$d_link.'
@@ -1502,7 +1492,7 @@ $ListTorrentsss = '
 <!-- Seeders -->
 <td class="torrent-stat-cell text-center">
     <span id="seeders_'.$Torrent['id'].'">
-        <a href="'.$torrentPeersLinkRow.'#seeders" 
+        <a href="'.$torrentPeersLink.'#seeders" 
            class="text-decoration-none text-success fw-bold"
            data-tooltip="'.htmlspecialchars_uni($lang->browse['tip_current_seeders']).'">
             <i class="bi bi-arrow-up-circle-fill me-1"></i>
@@ -1514,7 +1504,7 @@ $ListTorrentsss = '
 <!-- Leechers -->
 <td class="torrent-stat-cell text-center">
     <span id="leechers_'.$Torrent['id'].'">
-        <a href="'.$torrentPeersLinkRow.'#leechers" 
+        <a href="'.$torrentPeersLink.'#leechers" 
            class="text-decoration-none text-danger"
            data-tooltip="'.htmlspecialchars_uni($lang->browse['tip_current_leechers']).'">
             <i class="bi bi-arrow-down-circle-fill me-1"></i>
@@ -1554,7 +1544,7 @@ $ListTorrentsss = '
 } else {
     $ListTorrents .= '
     <tr>
-        <td colspan="' . ($is_mod ? '10' : '9') . '">
+        <td colspan="' . ($is_mod ? 8 : 7) . '">
             <div class="card-body p-4">
                 <div class="empty-state text-center py-5">
                     <i class="fa-regular fa-folder-open fa-4x text-muted mb-4"></i>
@@ -1720,7 +1710,7 @@ $bedit = '
                         <span class="mod-move-label">
                             <i class="fas fa-folder-open me-1"></i>' . $lang->browse['lbl_move_to'] . '
                         </span>
-                        ' . $catdropdown . '
+                        ' . $catdropdownMove . '
                     </div>
                     <div id="modMoveCategoryWarning" class="mod-move-mismatch-warning" style="display:none;">
                         <i class="fas fa-triangle-exclamation me-1"></i>
@@ -1806,11 +1796,7 @@ $bedit = '
 
 
 
-$ListTorrents .= '
-    </tbody>
-</table>
-' . ($is_mod ? $bedit : '') . '
-</div>';
+// Таблица закрывается в $table; $bedit (с </form>) выводится после неё
 
 stdhead($lang->browse['btitle']);
 
@@ -2109,10 +2095,13 @@ $table = '
 </div>
 
 <div class="container mt-3">
+  '.$modFormOpen.'
+  <div id="listtorrents">
+  '.$resultsCountHtml.'
+  '.$multipage.'
   <div id="smartTorrentCards" class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3" hidden aria-live="polite"></div>
   <div id="smartTorrentTableWrap">
   <table class="table table-hover">
-    '.$multipage.'
     <thead>
       <tr>
         <th>
@@ -2143,18 +2132,18 @@ $table = '
             <i class="bi bi-person-circle me-1"></i>
             '.$lang->browse['sortby8'].'
         </th>
+        '.($is_mod ? '
         <th>
             <i class="bi bi-gear me-1"></i>
             '.$actionns.'
-            '.($is_mod ? '
             <div class="form-check form-switch d-inline-block ms-2 align-middle" title="'.htmlspecialchars_uni($lang->browse['tip_select_all_page']).'">
                 <input
                     class="form-check-input"
                     type="checkbox"
                     id="checkAllSwitchVisible"
                     role="switch" />
-            </div>' : '').'
-        </th>
+            </div>
+        </th>' : '').'
       </tr>
     </thead>
     <tbody>
@@ -2162,6 +2151,8 @@ $table = '
     </tbody>
   </table>
   </div>
+  </div>
+  '.($is_mod ? $bedit : '').'
 </div>
 
 

@@ -37,13 +37,17 @@ if ($reseedid <= 0 || $userid <= 0) {
 }
 
 // Same rule as the button on details.php: only for torrents without seeders
-$tq = $db->sql_query_prepared('SELECT seeders FROM torrents WHERE id = ?', [$reseedid]);
+// that have been downloaded at least once (otherwise there is nobody to ask)
+$tq = $db->sql_query_prepared('SELECT seeders, times_completed FROM torrents WHERE id = ?', [$reseedid]);
 $tRow = $tq ? $db->fetch_array($tq) : null;
 if (!$tRow) {
     stderr($lang->takewhatever['takereseednouser']);
 }
 if ((int)$tRow['seeders'] > 0) {
     stderr($lang->takewhatever['reseed_has_seeders'] ?? 'This torrent already has seeders.');
+}
+if ((int)$tRow['times_completed'] <= 0) {
+    stderr($lang->takewhatever['reseed_never_snatched'] ?? 'Nobody has downloaded this torrent yet, so there is nobody to ask for a reseed.');
 }
 
 // Staff (moderators and up) are not limited: they can request a reseed as often as they want

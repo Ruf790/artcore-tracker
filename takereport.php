@@ -104,6 +104,32 @@ if ($addedby !== (int)($CURUSER['id'] ?? 0)) {
     $errors[] = $lang->takereport['err_user_id'];
 }
 
+// Автор жалобы и сам объект — только по данным из базы, а не из формы.
+// Раньше reported_user_id брался из скрытого поля: на анонимной раздаче он раскрывал
+// владельца в коде страницы, а подменив его, можно было «пожаловаться» на любого пользователя.
+$db_forum_id = $db_thread_id = 0;
+if ($reported_id > 0) {
+    $owner_row = match ($type) {
+        'torrent'           => $db->fetch_array($db->sql_query_prepared("SELECT owner AS uid FROM torrents WHERE id = ? LIMIT 1", [$reported_id])),
+        'comment'           => $db->fetch_array($db->sql_query_prepared("SELECT user AS uid FROM comments WHERE id = ? LIMIT 1", [$reported_id])),
+        'user'              => $db->fetch_array($db->sql_query_prepared("SELECT id AS uid FROM users WHERE id = ? LIMIT 1", [$reported_id])),
+        'forumpost', 'post' => $db->fetch_array($db->sql_query_prepared("SELECT uid, fid, tid FROM posts WHERE pid = ? LIMIT 1", [$reported_id])),
+    };
+    if (!$owner_row) {
+        $errors[] = $lang->takereport['err_item_id'];   // такого объекта нет
+    } else {
+        $reported_user_id = (int)$owner_row['uid'];
+        $db_forum_id      = (int)($owner_row['fid'] ?? 0);
+        $db_thread_id     = (int)($owner_row['tid'] ?? 0);
+    }
+}
+
+// Причина — короткий код из списка формы; длинный «код» в БД не пишем
+if (mb_strlen($reason, 'UTF-8') > 50) {
+    $errors[] = $lang->takereport['err_reason_required'];
+    $fields[] = 'reason';
+}
+
 // Проверка длины описания — в символах: strlen() считал байты,
 // и русский текст отсекался примерно на 1000 символах
 if (mb_strlen($description, 'UTF-8') > REPORT_DESC_MAX) {
@@ -182,7 +208,7 @@ if (!empty($evidence_links))
 
 // Подготавливаем массив для вставки
 $insert_report = [
-    "addedby" => $addedby,
+    "addedby" => (int)$CURUSER['id'],
     "added" => $added,
     "reported_id" => $reported_id,
     "reported_user_id" => $reported_user_id,
@@ -197,9 +223,9 @@ $insert_report = [
 // ДОПОЛНИТЕЛЬНЫЕ ПОЛЯ ДЛЯ FORUMPOST
 if ($type === 'forumpost')
 {
-    // Эти поля приходят из формы (скрытые inputs)
-    $forum_id = (int)($_POST['forum_id'] ?? 0);
-    $thread_id = (int)($_POST['thread_id'] ?? 0);
+    // Форум и тема — из самого поста в базе, а не из скрытых полей формы
+    $forum_id = $db_forum_id;
+    $thread_id = $db_thread_id;
 
     $insert_report['forum_id'] = $forum_id;
     $insert_report['thread_id'] = $thread_id;
