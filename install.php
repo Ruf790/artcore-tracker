@@ -2252,6 +2252,16 @@ CREATE TABLE IF NOT EXISTS `2fa_pending` (
   PRIMARY KEY (`token`),
   KEY `uid` (`uid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `2fa_recovery` (
+  `id`         INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `uid`        INT UNSIGNED NOT NULL,
+  `code_hash`  VARCHAR(255) CHARACTER SET ascii NOT NULL,
+  `created_at` INT UNSIGNED NOT NULL DEFAULT 0,
+  `used_at`    INT UNSIGNED NULL DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_uid_unused` (`uid`, `used_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 	
 
 
@@ -2474,12 +2484,12 @@ CREATE TABLE IF NOT EXISTS `cheat_attempts` (
   `beforeup` bigint unsigned NOT NULL DEFAULT '0',
   `upthis` bigint unsigned NOT NULL DEFAULT '0',
   `timediff` int unsigned NOT NULL DEFAULT '0',
-  `ip` char(15) NOT NULL DEFAULT '',
+  `ip` varchar(45) NOT NULL DEFAULT '',
   `reason` varchar(64) NOT NULL DEFAULT '',
   `detail` varchar(512) NOT NULL DEFAULT '',
   `severity` enum('low','medium','high') NOT NULL DEFAULT 'medium',
   PRIMARY KEY (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `claims` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
@@ -2848,7 +2858,7 @@ CREATE TABLE IF NOT EXISTS `peers` (
   KEY `passkey` (`passkey`),
   KEY `torrent` (`torrent`),
   KEY `peer_id` (`peer_id`,`seeder`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `privatemessages` (
   `pmid` int unsigned NOT NULL AUTO_INCREMENT,
@@ -3030,7 +3040,7 @@ CREATE TABLE IF NOT EXISTS `snatched` (
   `upspeed` bigint unsigned NOT NULL DEFAULT '0',
   `seedtime` int unsigned NOT NULL DEFAULT '0',
   `leechtime` int unsigned NOT NULL DEFAULT '0',
-  `ip` char(15) NOT NULL DEFAULT '',
+  `ip` varchar(45) NOT NULL DEFAULT '',
   `warned` tinyint unsigned NOT NULL DEFAULT '0',
   PRIMARY KEY (`id`),
   KEY `seeder` (`seeder`,`last_action`),
@@ -3038,7 +3048,7 @@ CREATE TABLE IF NOT EXISTS `snatched` (
   KEY `userid` (`userid`),
   KEY `finished` (`finished`),
   KEY `idx_user_torrent` (`userid`,`torrentid`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4;
 
 
 CREATE TABLE IF NOT EXISTS `staffmessages` (
@@ -3078,10 +3088,43 @@ CREATE TABLE IF NOT EXISTS `stats` (
   PRIMARY KEY (`dateline`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS `subs` (
+  `id`         int unsigned    NOT NULL AUTO_INCREMENT,
+  `torrentid`  int unsigned    NOT NULL DEFAULT 0,
+  `userid`     int unsigned    NOT NULL DEFAULT 0,   -- кто залил
+  `filename`   varchar(255)    NOT NULL DEFAULT '',  -- имя на диске (случайное)
+  `origname`   varchar(255)    NOT NULL DEFAULT '',  -- исходное имя (для скачивания)
+  `lang`       varchar(32)     NOT NULL DEFAULT '',  -- язык (из выпадашки)
+  `size`       int unsigned    NOT NULL DEFAULT 0,   -- байты
+  `downloads`  int unsigned    NOT NULL DEFAULT 0,
+  `added`      int unsigned    NOT NULL DEFAULT 0,   -- unix time
+  `anonymous`  enum('yes','no') NOT NULL DEFAULT 'no',
+  PRIMARY KEY (`id`),
+  KEY `torrentid` (`torrentid`),
+  KEY `userid` (`userid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `subs_requests` (
+  `id`          int unsigned     NOT NULL AUTO_INCREMENT,
+  `torrentid`   int unsigned     NOT NULL DEFAULT 0,   -- к какой раздаче
+  `userid`      int unsigned     NOT NULL DEFAULT 0,   -- кто попросил
+  `lang`        varchar(32)      NOT NULL DEFAULT '',  -- желаемый язык
+  `note`        varchar(500)     NOT NULL DEFAULT '',  -- комментарий
+  `bounty`      decimal(9,1)     NOT NULL DEFAULT 0.0, -- награда бонусами (эскроу)
+  `status`      enum('open','filled','closed') NOT NULL DEFAULT 'open',
+  `filled_subid` int unsigned    NOT NULL DEFAULT 0,   -- каким сабом закрыт
+  `filled_by`   int unsigned     NOT NULL DEFAULT 0,   -- кто выполнил
+  `added`       int unsigned     NOT NULL DEFAULT 0,   -- unix time
+  `filled_at`   int unsigned     NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  KEY `torrentid` (`torrentid`),
+  KEY `userid` (`userid`),
+  KEY `status` (`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS `torrents` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
   `info_hash` varchar(40) NOT NULL,
-  `v2_hash` char(40) DEFAULT NULL,
   `name` tinytext,
   `filename` varchar(255) NOT NULL DEFAULT '',
   `descr` longtext,
@@ -3118,13 +3161,12 @@ CREATE TABLE IF NOT EXISTS `torrents` (
   `promotion_time_type` tinyint unsigned NOT NULL DEFAULT '0',
   PRIMARY KEY (`id`),
   UNIQUE KEY `info_hash` (`info_hash`),
-  KEY `idx_v2_hash` (`v2_hash`),
   KEY `added` (`added`),
   KEY `category` (`category`),
   KEY `owner` (`owner`),
   KEY `visible` (`visible`,`banned`),
   FULLTEXT KEY `name` (`name`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `torrents_mediainfo` (
   `torrent_id` int unsigned NOT NULL,
@@ -3384,7 +3426,7 @@ CREATE TABLE IF NOT EXISTS `usergroups` (
   `image` varchar(300) NOT NULL DEFAULT '',
   `canviewwolinvis` tinyint(1) NOT NULL DEFAULT '0',
   PRIMARY KEY (`gid`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `users` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
@@ -3477,18 +3519,7 @@ CREATE TABLE IF NOT EXISTS `users` (
   KEY `uploaded` (`uploaded`),
   KEY `added` (`added`),
   KEY `usergroup` (`usergroup`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
-
-CREATE TABLE IF NOT EXISTS `user_2fa_recovery` (
-  `id`         INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `uid`        INT UNSIGNED NOT NULL,
-  `code_hash`  VARCHAR(255) CHARACTER SET ascii NOT NULL,
-  `created_at` INT UNSIGNED NOT NULL DEFAULT 0,
-  `used_at`    INT UNSIGNED NULL DEFAULT NULL,
-  PRIMARY KEY (`id`),
-  KEY `idx_uid_unused` (`uid`, `used_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4;
 
 
 CREATE TABLE IF NOT EXISTS `user_devices` (
@@ -3500,6 +3531,31 @@ CREATE TABLE IF NOT EXISTS `user_devices` (
   `last_seen`   INT UNSIGNED NOT NULL DEFAULT '0',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uid_fp` (`uid`, `fingerprint`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- xfer_audit: снимок накопленных счётчиков активных пиров на момент прошлого запуска
+-- крона include/cron/xfer_audit.php (anti-ratio-farm), по нему считается прирост за окно
+CREATE TABLE IF NOT EXISTS `xfer_audit` (
+  `torrentid`  int unsigned    NOT NULL DEFAULT 0,
+  `userid`     int unsigned    NOT NULL DEFAULT 0,
+  `uploaded`   bigint unsigned NOT NULL DEFAULT 0,
+  `downloaded` bigint unsigned NOT NULL DEFAULT 0,
+  `snaptime`   int unsigned    NOT NULL DEFAULT 0,
+  PRIMARY KEY (`torrentid`,`userid`),
+  KEY `snaptime` (`snaptime`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- xfer_suspect: накопитель необъяснённой отдачи по юзеру+торренту
+-- (флаг в cheat_attempts ставится по сумме за несколько окон, не по одному)
+CREATE TABLE IF NOT EXISTS `xfer_suspect` (
+  `userid`     int unsigned    NOT NULL DEFAULT 0,
+  `torrentid`  int unsigned    NOT NULL DEFAULT 0,
+  `excess`     bigint unsigned NOT NULL DEFAULT 0,  -- накопленный необъяснённый upload, байты
+  `hits`       int unsigned    NOT NULL DEFAULT 0,  -- в скольких окнах срабатывало
+  `first_seen` int unsigned    NOT NULL DEFAULT 0,
+  `last_seen`  int unsigned    NOT NULL DEFAULT 0,
+  PRIMARY KEY (`userid`,`torrentid`),
+  KEY `last_seen` (`last_seen`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 
