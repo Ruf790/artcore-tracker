@@ -1424,15 +1424,24 @@ $header = '
 
 // Плитки по текущей выборке - числа из той же сводки, что и счётчик (один запрос)
 $tiles = [
-    ['fa-layer-group',  'st-soft-primary', $smartStats['total'],     $lang->browse['lbl_kpi_total'] ?? 'Torrents found', ''],
-    ['fa-heart-pulse',  'st-soft-success', $smartStats['active'],    $lang->browse['qf_active'],                         $smartPreset(['health' => 'seeded'])],
-    ['fa-clock',        'st-soft-info',    $smartStats['last_7d'],   $lang->browse['opt_days_7'],                        $smartPreset(['daysprune' => '7'])],
-    ['fa-gift',         'st-soft-warning', $smartStats['freeleech'], $lang->browse['lbl_kpi_free'] ?? 'Free Leech',      $smartPreset(['freeleech_only' => '1'])],
+    // ряд 1: состав выборки
+    ['fa-layer-group',      'st-soft-primary', $smartStats['total'],     $lang->browse['lbl_kpi_total'] ?? 'Torrents found', null],
+    ['fa-heart-pulse',      'st-soft-success', $smartStats['active'],    $lang->browse['qf_active'],                         ['health' => 'seeded']],
+    ['fa-skull-crossbones', 'st-soft-danger',  $smartStats['dead'],      $lang->browse['flt_no_seeders'],                    ['no_seeders' => '1']],
+    ['fa-gift',             'st-soft-warning', $smartStats['freeleech'], $lang->browse['lbl_kpi_free'] ?? 'Free Leech',      ['freeleech_only' => '1']],
+    // ряд 2: свежесть и размер
+    ['fa-bolt',             'st-soft-primary', $smartStats['new_today'], $lang->browse['qf_added_today'],                    ['daysprune' => '1']],
+    ['fa-clock',            'st-soft-info',    $smartStats['last_7d'],   $lang->browse['opt_days_7'],                        ['daysprune' => '7']],
+    ['fa-calendar-days',    'st-soft-success',  $smartStats['last_30d'],  $lang->browse['opt_days_30'],                       ['daysprune' => '30']],
+    ['fa-database',         'st-soft-warning', $smartStats['big_size'],  sprintf($lang->browse['qf_size_plus'], 5),          ['size_min' => '5368709120']],
 ];
 $kpis = '<div class="br-kpis mb-3">';
-foreach ($tiles as [$icon, $soft, $val, $lbl, $href]) {
-    $tag = $href !== '' ? 'a' : 'div';
-    $kpis .= '<' . $tag . ($href !== '' ? ' href="' . $href . '"' : '') . ' class="st-kpi st-kpi--muted">'
+foreach ($tiles as [$icon, $soft, $val, $lbl, $preset]) {
+    // плитка = ссылка на пресет; активный пресет подсвечен
+    $tag = $preset !== null ? 'a' : 'div';
+    $on  = $preset !== null && $smartPresetActive($preset);
+    $kpis .= '<' . $tag . ($preset !== null ? ' href="' . $smartPreset($preset) . '"' : '')
+        . ' class="st-kpi st-kpi--muted' . ($on ? ' is-active' : '') . '"' . ($on ? ' aria-current="true"' : '') . '>'
         . '<span class="st-ico ' . $soft . '"><i class="fa-solid ' . $icon . '"></i></span>'
         . '<div class="min-w-0"><div class="st-kpi__val">' . ts_nf($val) . '</div><div class="st-kpi__lbl">' . $lbl . '</div></div>'
         . '<i class="fa-solid ' . $icon . ' st-kpi__bg" aria-hidden="true"></i>'

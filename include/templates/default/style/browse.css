@@ -21,6 +21,7 @@
 }
 .br-page a.st-kpi { color: inherit; }
 .br-page a.st-kpi:hover { background: var(--bs-secondary-bg); }
+.br-page .st-kpi.is-active { border-color: var(--bs-primary); background: var(--bs-primary-bg-subtle); }
 .br-page .br-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; }
 
 /* ── Шапка ─────────────────────────────────────────────────────────────── */
