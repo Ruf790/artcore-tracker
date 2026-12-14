@@ -308,91 +308,40 @@ function get_forum(int|string $fid, bool $active_override = false): array|false
 
 
 
-// ── log_moderator_action ──────────────────────────────────────────────────────
-function log_moderator_action(array $data, string $action = ''): void
-{
-    global $db, $CURUSER, $session;
 
-    $fid  = (int)($data['fid'] ?? 0);  unset($data['fid']);
-    $tid  = (int)($data['tid'] ?? 0);  unset($data['tid']);
-    $pid  = (int)($data['pid'] ?? 0);  unset($data['pid']);
+/** Moderator action → sitelog (one row per tid, like the old moderatorlog) */
+function sitelog_moderator_action(array $data, string $action = ''): void
+{
+    global $db, $CURUSER;
+    
+
+    $fid  = (int)($data['fid'] ?? 0);     unset($data['fid']);
+    $tid  = (int)($data['tid'] ?? 0);     unset($data['tid']);
+    $pid  = (int)($data['pid'] ?? 0);     unset($data['pid']);
     $tids = (array)($data['tids'] ?? []); unset($data['tids']);
 
-    $serialized = is_array($data) ? my_serialize($data) : $data;
+    $uid  = (int)($CURUSER['id'] ?? 0);
+    $ip   = my_inet_pton(get_ip());
+    $ser  = my_serialize($data);
 
-    $uid       = (int)$CURUSER['id'];
-    $dateline  = TIMENOW;
-    $ipaddress = $session->packedip;
-
-    $tid_list = $tids ?: [$tid];
-
-    $placeholders = [];
-    $params       = [];
-
-    foreach ($tid_list as $t) {
-        $placeholders[] = '(?, ?, ?, ?, ?, ?, ?, ?)';
-        array_push($params, $uid, $dateline, $fid, (int)$t, $pid, $action, $serialized, $ipaddress);
+    $rows = [];
+    $params = [];
+    foreach ($tids ?: [$tid] as $t) {
+        $rows[] = '(?,?,?,?,?,?,?,?,?,?)';
+        array_push($params, TIMENOW, $uid, $ip, $action, 'moderator', 0, $fid, (int)$t, $pid, $ser);
     }
-
-    $sql = "INSERT INTO moderatorlog (`uid`,`dateline`,`fid`,`tid`,`pid`,`action`,`data`,`ipaddress`)
-            VALUES " . implode(', ', $placeholders);
-
-    $db->sql_query_prepared($sql, $params);
-}
-
-
-
-
-
-function log_admin_action(mixed ...$args): void
-{
-    global $db, $mybb, $CURUSER;
-
-    $data = count($args) === 1 && is_array($args[0]) ? $args[0] : $args;
-
-    $act    = $mybb->get_input('act',    MyBB::INPUT_STRING);
-    $action = $mybb->get_input('action', MyBB::INPUT_STRING);
-
-    $act_map = [
-        'management'    => 'forum-management',
-        'forums'        => 'forum-management',
-        'banning'       => 'config-banning',
-        'banning2'      => 'user-banning',
-        'liftban'       => 'user-banning',
-        'users'         => 'user-users',
-        'editprofile'   => 'user-users',
-        'deleteuser'    => 'user-users',
-        'usergroups'    => 'user-groups',
-        'groups'        => 'user-groups',
-        'editgroup'     => 'user-groups',
-        'settings'      => 'config-settings',
-        'editsettings'  => 'config-settings',
-        'plugins'       => 'config-plugins',
-        'templates'     => 'style-templates',
-        'themes'        => 'style-themes',
-        'adminlog'      => 'tools-adminlog',
-        'modlog'        => 'tools-modlog',
-        'backupdb'      => 'tools-backupdb',
-        'tasks'         => 'tools-tasks',
-        'cache'         => 'tools-cache',
-        'announcements' => 'forum-announcements',
-        'attachments'   => 'forum-attachments',
-    ];
-
     $db->sql_query_prepared(
-        "INSERT INTO adminlog (`uid`,`ipaddress`,`dateline`,`module`,`action`,`data`) VALUES (?,?,?,?,?,?)",
-        [
-            !empty($CURUSER['id']) ? (int)$CURUSER['id'] : (int)($mybb->user['id'] ?? 0),
-            my_inet_pton(get_ip()),
-            TIMENOW,
-            $act_map[$act] ?? $act,
-            $action,
-            my_serialize($data),
-        ]
+        "INSERT INTO sitelog (`added`,`uid`,`ipaddress`,`txt`,`category`,`level`,`fid`,`tid`,`pid`,`data`) VALUES " . implode(',', $rows),
+        $params
     );
 }
 
 
+// ── log_moderator_action ──────────────────────────────────────────────────────
+function log_moderator_action(array $data, string $action = ''): void
+{
+    sitelog_moderator_action($data, $action);   // include/functions.php
+}
 
 
 /**
