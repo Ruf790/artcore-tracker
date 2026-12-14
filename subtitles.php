@@ -562,7 +562,7 @@ if ($f_up !== '') {
     $uq   = $db->sql_query_prepared("SELECT id FROM users WHERE username = ? LIMIT 1", [$f_up]);
     $urow = $uq ? $db->fetch_array($uq) : null;
     $where[]  = 's.userid = ?';
-    $params[] = $urow ? (int)$urow['id'] : 0; // несуществующий ник -> пустой результат
+    $params[] = $urow ? (int)$urow['id'] : -1; // несуществующий ник -> пустой результат (0 = сабы удалённых юзеров)
     $links[]  = 'uploader=' . urlencode($f_up);
 }
 $wsql = $where ? (' WHERE ' . implode(' AND ', $where)) : '';
