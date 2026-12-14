@@ -1,93 +1,354 @@
-/* ===== MODERN TORRENT TABLE ===== */
-.table td, .table th { font-size: 1rem; }
-thead th { font-weight: 600; white-space: nowrap; vertical-align: middle; }
-thead th i { opacity: 0.75; }
+/* ============================================================================
+   browse.css — каталог торрентов (browse.php)
+   Базовые компоненты (.st-card, .st-head, .st-ico, .st-badge, .st-kpi,
+   .st-toolbar, .st-pager, .st-empty, .st-icon-btn) — из общего st-ui.css.
+   Здесь только своё. Всё под .br-page, только переменные Bootstrap
+   (тёмная тема работает без отдельных правил).
+   ============================================================================ */
 
-/* Иконки Bootstrap Icons - выравнивание по базовой линии текста */
-.bi { vertical-align: -0.125em; }
+.br-page { padding-top: .75rem; padding-bottom: 2rem; }
+.br-page .bi { vertical-align: -.125em; }
 
-/* ===== POSTER ===== */
-.torrent-poster-cell { width:85px; padding:8px 6px !important; text-align:center; vertical-align:middle; }
-.torrent-poster { width:60px; height:85px; object-fit:cover; border-radius:8px; display:block; margin:6px auto 0; box-shadow:0 4px 12px rgba(0,0,0,0.15); transition:all 0.3s cubic-bezier(0.4,0,0.2,1); cursor:pointer; }
-.torrent-poster:hover { transform:scale(1.08) translateY(-3px); box-shadow:0 8px 20px rgba(0,0,0,0.25); }
-.torrent-poster-placeholder { width:60px; height:85px; display:flex; align-items:center; justify-content:center; background:linear-gradient(135deg,var(--bs-secondary-bg),var(--bs-dark-bg)); border-radius:8px; margin:6px auto 0; border:1px solid rgba(var(--bs-primary-rgb),0.2); }
-
-/* ===== POSTER ZOOM ===== */
-.poster-zoom-overlay { position:fixed; top:0; left:0; width:100%; height:100%; z-index:9999; pointer-events:none; display:flex; align-items:center; justify-content:center; }
-.poster-zoom-img { max-width:280px; max-height:400px; object-fit:cover; border-radius:12px; box-shadow:0 20px 60px rgba(0,0,0,.5); opacity:0; transform:scale(0.85); transition:opacity 0.2s ease,transform 0.2s ease; pointer-events:none; }
-.poster-zoom-img.visible { opacity:1; transform:scale(1); }
-
-/* ===== CATEGORY ===== */
-.category-icon-link { display:block; text-align:center; text-decoration:none; line-height:1; margin-bottom:6px; }
-.category-icon-small { font-size:20px; transition:all 0.2s ease; display:inline-block; }
-.category-icon-small:hover { transform:scale(1.2); filter:drop-shadow(0 2px 4px rgba(0,0,0,0.2)); }
-.category-card:hover { border-color:#3b82f6 !important; background:rgba(59,130,246,0.05); transform:translateY(-2px); box-shadow:0 4px 12px rgba(59,130,246,0.12); }
-
-/* ===== TORRENT INFO ===== */
-.torrent-info-cell { vertical-align:middle !important; padding:10px 12px !important; }
-.torrent-title { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; margin-bottom:6px; }
-.torrent-name-link { font-weight:700; font-size:1rem; color:var(--bs-body-color); text-decoration:none; flex:1; line-height:1.4; transition:all 0.2s ease; display:inline-block; }
-.torrent-name-link:hover { color:var(--bs-primary); transform:translateX(2px); }
-.torrent-actions-inline { display:flex; align-items:center; gap:8px; flex-shrink:0; }
-.torrent-actions-inline a { opacity:0.7; transition:all 0.2s ease; }
-.torrent-actions-inline a:hover { opacity:1; transform:scale(1.1); }
-.torrent-meta { margin-top:6px; display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:0.8rem; color:var(--bs-secondary-color); }
-.torrent-date { display:inline-flex; align-items:center; background:rgba(var(--bs-primary-rgb),0.08); padding:2px 8px; border-radius:12px; }
-.torrent-flags { display:inline-flex; gap:4px; }
-
-/* ===== TAGS ===== */
-.torrent-tags { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; }
-.torrent-tags .badge { font-size:0.7rem; padding:3px 10px; border-radius:20px; font-weight:600; background:linear-gradient(135deg,var(--bs-primary),var(--bs-info)); color:white; transition:all 0.2s ease; }
-.torrent-tags .badge:hover { transform:translateY(-1px); box-shadow:0 2px 6px rgba(0,0,0,0.15); }
-
-/* Бейджи в ячейках размера/сидов/личей/сскачиваний (из старого инлайн-блока) */
-.size-badge, .snatched-badge, .seeders-badge, .leechers-badge {
-    transition: all 0.2s ease;
-    min-width: 60px;
-    text-align: center;
+/* ── Серые KPI-плитки с иконкой в углу ─────────────────────────────────────
+   (если визуальный слой уже есть в st-ui.css, первые 4 правила можно удалить) */
+.br-page .st-kpi--muted { background: var(--bs-tertiary-bg); }
+.br-page .st-kpi { position: relative; overflow: hidden; }
+.br-page .st-kpi > :not(.st-kpi__bg) { position: relative; z-index: 1; }
+.br-page .st-kpi__bg {
+    position: absolute; right: -.4rem; bottom: -.7rem; font-size: 4.2rem;
+    opacity: .07; transform: rotate(-12deg); pointer-events: none;
+    color: var(--bs-emphasis-color);
 }
-.size-badge:hover, .snatched-badge:hover, .seeders-badge:hover, .leechers-badge:hover {
-    transform: translateY(-1px);
-    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+.br-page a.st-kpi { color: inherit; }
+.br-page a.st-kpi:hover { background: var(--bs-secondary-bg); }
+.br-page .br-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; }
+
+/* ── Шапка ─────────────────────────────────────────────────────────────── */
+.br-page .br-head__actions { display: flex; flex-wrap: wrap; gap: .5rem; flex: 0 0 auto; }
+.br-page .br-head__actions .btn { display: inline-flex; align-items: center; }
+.br-page .st-head__meta strong { color: var(--bs-emphasis-color); }
+
+/* ── Плашка акции / дня рождения ───────────────────────────────────────── */
+.br-page .br-promo {
+    display: flex; align-items: flex-start; gap: .85rem;
+    padding: .85rem 1.1rem; border-left: 3px solid var(--bs-success);
 }
-td div .badge {
-    margin-right: 4px;
-    margin-bottom: 4px;
-    font-size: 0.8rem;
+.br-page .br-promo--info    { border-left-color: var(--bs-info); }
+.br-page .br-promo--primary { border-left-color: var(--bs-primary); }
+.br-page .br-promo--warning { border-left-color: var(--bs-warning); }
+.br-page .br-promo__title { font-weight: 700; color: var(--bs-emphasis-color); }
+.br-page .br-promo__text { font-size: .9em; color: var(--bs-secondary-color); margin-top: .15rem; }
+.br-page .br-promo__when { font-size: .92em; white-space: nowrap; }
+
+/* ── Карусель ──────────────────────────────────────────────────────────── */
+.br-page .br-carousel { overflow: hidden; }
+.br-page .br-carousel__img { max-height: 300px; object-fit: cover; }
+.br-page .br-carousel .carousel-caption {
+    left: 0; right: 0; bottom: 0; padding: 2.5rem 1.5rem 1.6rem;
+    background: linear-gradient(transparent, rgba(0, 0, 0, .65));
+}
+.br-page .br-carousel__title {
+    font-family: 'Oswald', sans-serif; font-weight: 500; margin: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.br-page .br-thumbs {
+    display: flex; gap: .4rem; padding: .6rem .75rem;
+    overflow-x: auto; scrollbar-width: none; border-top: 1px solid var(--bs-border-color);
+}
+.br-page .br-thumbs::-webkit-scrollbar { display: none; }
+.br-page .br-thumb {
+    flex: 0 0 auto; padding: 0; border: 2px solid transparent; border-radius: .5rem;
+    background: var(--bs-tertiary-bg); overflow: hidden; opacity: .65;
+    transition: opacity .15s ease, border-color .15s ease;
+}
+.br-page .br-thumb img { display: block; width: 72px; height: 46px; object-fit: cover; }
+.br-page .br-thumb:hover, .br-page .br-thumb.active { opacity: 1; border-color: var(--bs-primary); }
+
+/* ── Категории ─────────────────────────────────────────────────────────── */
+.br-page .br-cats {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(13.5rem, 1fr));
+    gap: .6rem; padding: .9rem 1.1rem;
+}
+.br-page .br-cat {
+    display: flex; align-items: flex-start; gap: .7rem; min-width: 0;
+    padding: .6rem .75rem; border-radius: .75rem;
+    border: 1px solid var(--bs-border-color); background: var(--bs-body-bg);
+    transition: border-color .15s ease, background-color .15s ease, transform .15s ease;
+}
+.br-page .br-cat:hover { border-color: var(--bs-primary-border-subtle); transform: translateY(-1px); }
+.br-page .br-cat.is-active,
+.br-page .br-cat.category-highlight { border-color: var(--bs-primary); background: var(--bs-primary-bg-subtle); }
+.br-page .br-cat__ico {
+    flex: 0 0 auto; width: 2.3rem; height: 2.3rem; border-radius: .6rem;
+    display: grid; place-items: center; font-size: 1.05rem; text-decoration: none;
+    background: var(--bs-tertiary-bg); color: var(--bs-secondary-color);
+}
+.br-page .br-cat.is-active .br-cat__ico { background: var(--bs-primary); color: #fff; }
+.br-page .br-cat__name {
+    display: block; font-weight: 600; color: var(--bs-emphasis-color); text-decoration: none;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.br-page .br-cat__name:hover, .br-page .br-cat.is-active .br-cat__name { color: var(--bs-primary-text-emphasis); }
+.br-page .br-cat__bell { font-size: .7em; color: var(--bs-warning); vertical-align: .15em; }
+.br-page .br-cat__subs { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .3rem; }
+.br-page .br-subcat {
+    padding: .05rem .5rem; border-radius: 999px; font-size: .76em;
+    background: var(--bs-tertiary-bg); color: var(--bs-secondary-color); text-decoration: none;
+}
+.br-page .br-subcat:hover { background: var(--bs-primary-bg-subtle); color: var(--bs-primary-text-emphasis); }
+.br-page .br-subcat.is-active { background: var(--bs-primary); color: #fff; }
+.br-page .br-subcat.is-notif { font-weight: 600; color: var(--bs-warning-text-emphasis); }
+
+/* ── Быстрые фильтры ───────────────────────────────────────────────────── */
+.br-page .br-qf__body { display: grid; gap: .55rem; }
+.br-page .br-qf__group { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr); align-items: center; gap: .6rem; }
+.br-page .br-qf__lbl {
+    font-size: .7em; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
+    color: var(--bs-secondary-color);
+}
+.br-page .br-qf__chips { display: flex; flex-wrap: wrap; gap: .35rem; }
+.br-page .br-chip {
+    display: inline-flex; align-items: center; gap: .4rem;
+    padding: .3rem .75rem; border-radius: 999px; font-size: .84em; font-weight: 600; white-space: nowrap;
+    color: var(--bs-secondary-color); background: var(--bs-tertiary-bg);
+    border: 1px solid transparent; text-decoration: none;
+    transition: background-color .15s ease, color .15s ease, border-color .15s ease;
+}
+.br-page .br-chip i { opacity: .8; }
+.br-page .br-chip:hover { color: var(--bs-emphasis-color); border-color: var(--bs-border-color); }
+.br-page .br-chip.is-active { background: var(--bs-primary); color: #fff; box-shadow: 0 6px 14px -8px var(--bs-primary); }
+.br-page .br-chip.is-active i { opacity: 1; }
+.br-page .br-chip__count {
+    padding: 0 .4rem; border-radius: 999px; font-size: .85em; font-weight: 700;
+    background: var(--bs-body-bg); color: var(--bs-secondary-color);
+}
+.br-page .br-chip.is-active .br-chip__count { background: rgba(255, 255, 255, .2); color: #fff; }
+.br-page .br-chip .br-star { color: var(--bs-warning); }
+.br-page .br-chip.is-active .br-star { color: #fff; }
+
+/* ── Поиск ─────────────────────────────────────────────────────────────── */
+.br-page .br-search__main { display: flex; gap: .5rem; align-items: stretch; }
+.br-page .br-search__input .input-group-text {
+    background: var(--bs-tertiary-bg); color: var(--bs-secondary-color);
+    border-top-left-radius: 999px; border-bottom-left-radius: 999px; padding-left: 1rem;
+}
+.br-page .br-search__input .form-control { border-top-right-radius: 999px; border-bottom-right-radius: 999px; min-height: 2.75rem; }
+.br-page .br-search__btn { flex: 0 0 auto; white-space: nowrap; }
+.br-page #autocomplete-results { width: 100%; max-height: 360px; overflow-y: auto; border-radius: .75rem; }
+.br-page .br-search__grid {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem;
+}
+.br-page .br-search__grid .form-select,
+.br-page .br-search__grid .form-control { border-radius: .65rem; }
+.br-page .br-search__dates { display: flex; gap: .5rem; }
+.br-page .br-search__dates .form-control { min-width: 0; }
+
+.br-page .br-active { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .85rem; }
+.br-page .br-active__chip { text-decoration: none; font-size: .8em; transition: filter .15s ease; }
+.br-page .br-active__chip:hover { filter: brightness(.95); }
+.br-page .br-active__x { opacity: .6; margin-left: .1rem; }
+.br-page .br-active__chip:hover .br-active__x { opacity: 1; }
+
+/* ── Результаты: панель ────────────────────────────────────────────────── */
+.br-page .br-results { overflow: hidden; }
+.br-page .br-results__bar { border-bottom: 1px solid var(--bs-border-color); }
+.br-page .br-results__count { display: inline-flex; align-items: center; gap: .5rem; color: var(--bs-secondary-color); font-size: .92em; }
+.br-page .br-results__count strong { color: var(--bs-emphasis-color); }
+
+.br-page .br-view {
+    display: inline-flex; gap: .15rem; padding: .2rem;
+    border-radius: 999px; background: var(--bs-tertiary-bg);
+}
+.br-page .br-view__btn {
+    display: inline-flex; align-items: center; gap: .4rem; border: 0;
+    padding: .3rem .8rem; border-radius: 999px; font-size: .84em; font-weight: 600;
+    color: var(--bs-secondary-color); background: transparent;
+    transition: background-color .15s ease, color .15s ease;
+}
+.br-page .br-view__btn:hover { color: var(--bs-emphasis-color); }
+.br-page .br-view__btn.is-active { background: var(--bs-primary); color: #fff; }
+
+/* ── Таблица ───────────────────────────────────────────────────────────── */
+.br-page .br-table { margin: 0; color: var(--bs-body-color); }
+.br-page .br-table > :not(caption) > * > * {
+    padding: .65rem .6rem; background: transparent; vertical-align: middle;
+    border-bottom-color: var(--bs-border-color-translucent, var(--bs-border-color));
+}
+.br-page .br-table > :not(caption) > * > *:first-child { padding-left: 1.1rem; }
+.br-page .br-table > :not(caption) > * > *:last-child  { padding-right: 1.1rem; }
+.br-page .br-table thead th {
+    font-size: .74em; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+    white-space: nowrap; color: var(--bs-secondary-color);
+}
+.br-page .br-table thead th > i { margin-right: .35rem; opacity: .7; }
+.br-page .br-table tbody tr:last-child td { border-bottom: 0; }
+.br-page .br-table tbody tr > td { transition: background-color .12s ease; }
+.br-page .br-table tbody tr.torrent-row:hover > td { background: var(--bs-tertiary-bg); }
+.br-page .br-col-type { width: 1%; }
+.br-page .br-col-mod { width: 1%; }
+
+.br-page .br-sort { display: inline-flex; align-items: center; gap: .35rem; color: inherit; text-decoration: none; }
+.br-page .br-sort:hover { color: var(--bs-emphasis-color); }
+.br-page .br-sort.is-active { color: var(--bs-primary-text-emphasis); }
+.br-page .br-sort__idle { opacity: .35; font-size: .9em; }
+.br-page .br-sort:hover .br-sort__idle { opacity: .7; }
+
+/* Постер + иконка категории */
+.br-page .torrent-poster-cell { width: 76px; text-align: center; }
+.br-page .category-icon-link { display: block; line-height: 1; margin-bottom: .35rem; text-decoration: none; }
+.br-page .category-icon-small { font-size: 1rem; color: var(--bs-secondary-color); transition: color .15s ease; }
+.br-page .category-icon-link:hover .category-icon-small { color: var(--bs-primary); }
+.br-page .torrent-poster,
+.br-page .torrent-poster-placeholder {
+    display: block; width: 52px; height: 74px; margin: 0 auto;
+    border-radius: .5rem; border: 1px solid var(--bs-border-color);
+}
+.br-page .torrent-poster { object-fit: cover; transition: transform .2s ease; }
+.br-page .poster-link:hover .torrent-poster { transform: scale(1.06); }
+.br-page .torrent-poster-placeholder {
+    display: grid; place-items: center; font-size: 1.2rem;
+    background: var(--bs-tertiary-bg); color: var(--bs-secondary-color);
 }
 
-/* ===== STAT CELLS ===== */
-.torrent-stat-cell { vertical-align:middle !important; white-space:nowrap; font-size:0.9rem; padding:8px 6px !important; text-align:center; font-weight:600; }
-.torrent-stat-cell a { text-decoration:none; font-weight:600; transition:all 0.2s ease; display:inline-flex; align-items:center; gap:4px; }
-.torrent-stat-cell a:hover { transform:translateY(-1px); }
-.torrent-stat-cell a.text-success:hover { text-shadow:0 0 8px rgba(40,167,69,0.3); }
-.torrent-stat-cell a.text-danger:hover  { text-shadow:0 0 8px rgba(220,53,69,0.3); }
+/* Название, мета, теги */
+.br-page .torrent-info-cell { min-width: 16rem; }
+.br-page .torrent-title { display: flex; align-items: flex-start; justify-content: space-between; gap: .6rem; }
+.br-page .torrent-name-link {
+    flex: 1; min-width: 0; font-weight: 600; line-height: 1.35;
+    color: var(--bs-emphasis-color); text-decoration: none; overflow-wrap: anywhere;
+}
+.br-page .torrent-name-link:hover { color: var(--bs-primary-text-emphasis); }
+.br-page .torrent-actions-inline { display: flex; align-items: center; gap: .35rem; flex: 0 0 auto; }
+.br-page .br-dl { width: 1.9rem; height: 1.9rem; font-size: .85rem; }
+.br-page .br-dl:hover { background: var(--bs-success-bg-subtle); color: var(--bs-success-text-emphasis); }
+.br-page .torrent-meta {
+    display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .5rem;
+    margin-top: .35rem; font-size: .8em; color: var(--bs-secondary-color);
+}
+.br-page .torrent-date {
+    display: inline-flex; align-items: center; padding: .1rem .55rem;
+    border-radius: 999px; background: var(--bs-tertiary-bg);
+}
+.br-page .torrent-flags { display: inline-flex; flex-wrap: wrap; gap: .25rem; }
+.br-page .torrent-tags { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .4rem; }
+.br-page .br-tag {
+    padding: .05rem .5rem; border-radius: 999px; font-size: .74em; font-weight: 600;
+    background: var(--bs-primary-bg-subtle); color: var(--bs-primary-text-emphasis); text-decoration: none;
+}
+.br-page .br-tag:hover { background: var(--bs-primary); color: #fff; }
 
-/* ===== UPLOADER ===== */
-.torrent-uploader-cell { vertical-align:middle !important; font-size:0.85rem; padding:8px 8px !important; max-width:130px; font-weight:500; }
-.torrent-uploader-cell a { display:inline-flex; align-items:center; gap:4px; transition:all 0.2s ease; }
-.torrent-uploader-cell a:hover { color:var(--bs-primary) !important; transform:translateX(2px); }
+/* Числа: размер, скачивания, сиды/личи */
+.br-page .torrent-stat-cell { text-align: center; white-space: nowrap; font-size: .92em; }
+.br-page .br-num { font-weight: 600; color: var(--bs-emphasis-color); text-decoration: none; }
+.br-page .br-num--muted { color: var(--bs-secondary-color); }
+.br-page a.br-num:hover { color: var(--bs-primary-text-emphasis); }
+.br-page .br-peer {
+    display: inline-flex; align-items: center; gap: .3rem;
+    padding: .15rem .6rem; border-radius: 999px; font-weight: 700; text-decoration: none;
+}
+.br-page .br-peer i { font-size: .8em; }
+.br-page .br-peer--seed  { background: var(--bs-success-bg-subtle); color: var(--bs-success-text-emphasis); }
+.br-page .br-peer--leech { background: var(--bs-danger-bg-subtle);  color: var(--bs-danger-text-emphasis); }
+.br-page .br-peer.is-zero { background: var(--bs-tertiary-bg); color: var(--bs-secondary-color); font-weight: 600; }
 
-/* ===== ROW ===== */
-.torrent-row { transition:all 0.2s ease; border-left:3px solid transparent; }
-.torrent-row:hover { background:rgba(var(--bs-primary-rgb),0.05) !important; border-left-color:var(--bs-primary); transform:translateX(2px); }
-.torrent-row.is-dead { opacity:0.55; filter:grayscale(0.3); }
-.torrent-row.is-dead:hover { opacity:0.8; filter:none; }
+/* Аплоадер */
+.br-page .torrent-uploader-cell { font-size: .9em; white-space: nowrap; max-width: 11rem; overflow: hidden; text-overflow: ellipsis; }
+.br-page .torrent-uploader-cell a { text-decoration: none; font-weight: 600; }
+.br-page .br-anon { color: var(--bs-secondary-color); opacity: .75; }
 
-/* ===== RESPONSIVE ===== */
-@media (max-width: 768px) {
-    .torrent-poster,.torrent-poster-placeholder { width:40px; height:55px; }
-    .torrent-name-link { font-size:0.9rem !important; }
-    .torrent-stat-cell { font-size:0.85rem !important; }
-    thead th i { font-size:1rem; }
-    thead th span { display: none; }
+/* Состояния строк */
+.br-page .torrent-row-snatched > td:first-child { box-shadow: inset 3px 0 0 var(--bs-primary); }
+.br-page .torrent-row-snatched > td { background: var(--bs-primary-bg-subtle) !important; }
+.br-page .torrent-row.is-dead > td { opacity: .6; }
+.br-page .torrent-row.is-dead:hover > td { opacity: 1; }
+.br-page .torrent-row.selected > td { background: var(--bs-primary-bg-subtle) !important; }
+.br-page .torrent-row.selected > td:first-child { box-shadow: inset 3px 0 0 var(--bs-primary); }
 
-    .size-badge, .snatched-badge, .seeders-badge, .leechers-badge {
-        padding: 2px 6px;
-        font-size: 0.8rem;
-        min-width: 50px;
-    }
-    td div {
-        font-size: 0.85rem;
-    }
+/* Пусто */
+.br-page .br-empty-row td { border-bottom: 0; }
+.br-page .br-empty__title { font-weight: 600; color: var(--bs-emphasis-color); }
+.br-page .br-empty__hint { font-size: .9em; margin-top: .25rem; }
+
+/* ── Вид «карточки» (строит browse.js из строк таблицы) ────────────────── */
+.br-page .br-cards {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+    gap: .75rem; padding: 1rem 1.1rem;
+}
+.br-page .br-cards[hidden], .br-page #smartTorrentTableWrap[hidden] { display: none !important; }
+.br-page .br-card {
+    display: flex; flex-direction: column; min-width: 0; overflow: hidden;
+    transition: border-color .15s ease, transform .15s ease;
+}
+.br-page .br-card:hover { border-color: var(--bs-primary-border-subtle); transform: translateY(-2px); }
+.br-page .br-card--snatched { box-shadow: inset 0 3px 0 var(--bs-primary); }
+.br-page .br-card__poster {
+    display: grid; place-items: center; height: 190px;
+    background: var(--bs-tertiary-bg); border-bottom: 1px solid var(--bs-border-color);
+}
+.br-page .br-card__poster .torrent-poster { width: auto; height: 100%; max-width: 100%; border: 0; border-radius: 0; }
+.br-page .br-card__poster .torrent-poster-placeholder { border: 0; background: none; font-size: 2.2rem; }
+.br-page .br-card__body { display: flex; flex-direction: column; gap: .4rem; flex: 1; padding: .8rem .9rem; }
+.br-page .br-card__title { font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.br-page .br-card__title a { color: var(--bs-emphasis-color); text-decoration: none; }
+.br-page .br-card__title a:hover { color: var(--bs-primary-text-emphasis); }
+.br-page .br-card__meta { font-size: .8em; color: var(--bs-secondary-color); }
+.br-page .br-card__stats { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: auto; padding-top: .3rem; font-size: .85em; }
+.br-page .br-card__stats .torrent-stat-cell { display: contents; }
+
+/* ── Модерация ─────────────────────────────────────────────────────────── */
+.br-page .br-modbar { position: sticky; bottom: .75rem; z-index: 1010; border-radius: 999px; box-shadow: 0 .4rem 1.25rem rgba(0, 0, 0, .12); }
+
+/* ── Восстановление фильтра ────────────────────────────────────────────── */
+.br-page .br-restore { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .7rem 1.1rem; }
+.br-page .br-restore__msg { flex: 1 1 14rem; display: flex; align-items: center; gap: .6rem; font-size: .92em; }
+
+/* ── Зум постера (оверлей вне потока, position: fixed) ─────────────────── */
+.poster-zoom-overlay { position: fixed; inset: 0; z-index: 9999; pointer-events: none; }
+.poster-zoom-img {
+    max-width: 280px; max-height: 400px; object-fit: cover; border-radius: 12px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, .5); opacity: 0; transform: scale(.85);
+    transition: opacity .2s ease, transform .2s ease; pointer-events: none;
+}
+.poster-zoom-img.visible { opacity: 1; transform: scale(1); }
+.poster-zoom-img:not([src]), .poster-zoom-img[src=""] { display: none; }
+
+/* ── Flatpickr ─────────────────────────────────────────────────────────── */
+.flatpickr-calendar { border-radius: 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, .08); }
+.flatpickr-day.today { border-color: var(--bs-primary); }
+.flatpickr-day.selected, .flatpickr-day.startRange, .flatpickr-day.endRange { background: var(--bs-primary); border-color: var(--bs-primary); }
+
+/* ── Адаптив ───────────────────────────────────────────────────────────── */
+@media (max-width: 991.98px) {
+    .br-page .br-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .br-page .br-search__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .br-page .br-qf__group { grid-template-columns: 1fr; gap: .3rem; }
+    .br-page .br-qf__chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: .1rem; }
+    .br-page .br-qf__chips::-webkit-scrollbar { display: none; }
+}
+@media (max-width: 767.98px) {
+    .br-page .br-table .torrent-uploader-cell,
+    .br-page .br-table thead th:nth-child(7),
+    .br-page .br-table thead th:nth-child(4),
+    .br-page .br-table tbody td:nth-child(4) { display: none; }
+    .br-page .torrent-poster, .br-page .torrent-poster-placeholder { width: 40px; height: 56px; }
+    .br-page .torrent-poster-cell { width: 56px; }
+    .br-page .torrent-info-cell { min-width: 12rem; }
+}
+@media (max-width: 575.98px) {
+    .br-page .br-hide-sm { display: none; }
+    .br-page .br-search__main { flex-wrap: wrap; }
+    .br-page .br-search__btn { flex: 1 1 100%; }
+    .br-page .br-search__grid { grid-template-columns: 1fr; }
+    .br-page .br-cats { grid-template-columns: 1fr 1fr; padding: .75rem; }
+    .br-page .br-cat { padding: .5rem .6rem; gap: .5rem; }
+    .br-page .br-cat__ico { width: 1.9rem; height: 1.9rem; font-size: .9rem; }
+    .br-page .torrent-title { flex-direction: column; gap: .3rem; }
+    .br-page .torrent-info-cell { min-width: 14rem; }
+    /* на телефоне панель модерации не липкая - иначе закрывает полэкрана */
+    .br-page .br-modbar { position: static; border-radius: var(--st-radius); justify-content: center; box-shadow: none; }
+    .br-page .br-results__bar { justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .br-page .br-cat, .br-page .br-chip, .br-page .br-card, .br-page .torrent-poster,
+    .br-page .br-table tbody tr > td, .br-page .br-thumb { transition: none; }
 }
