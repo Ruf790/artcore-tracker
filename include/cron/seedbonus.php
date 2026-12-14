@@ -86,9 +86,10 @@ $HEURISTIC = [
 $MAX_POSSIBLE_BONUS = $HOUR_CAP * $CRON_HOURS * 2;
 
 $activeWindow = $ANNOUNCE_INTERVAL * 3;
-// For old torrents (announce every 45/60 min) the window follows their own interval, otherwise their seeders
-// fall out of it between two announces and get no bonus for that run
-$activeWindowSql = '((' . peer_interval_sql('t.added', (int)$ANNOUNCE_INTERVAL) . ') * 3)';
+// The window = the torrent's own announce interval × 1.3 (the same rule as the peer cleanup in hourly_cleanups.php):
+// a seeder of an old torrent (announce every 45/60 min) stays in it between two announces, and a vanished peer
+// (client crashed, no 'stopped') stops getting bonus after ~20 / ~58 / 78 min, not hours later
+$activeWindowSql = '(FLOOR((' . peer_interval_sql('t.added', (int)$ANNOUNCE_INTERVAL) . ') * 1.3))';
 
 
 // ============================================================
