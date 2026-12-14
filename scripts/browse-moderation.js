@@ -322,7 +322,7 @@ function showRestoreNotification(count) {
         if (allItems.length === 0) return '';
 
         const items = allItems.slice(0, maxShown).map(item => {
-            return '<li>' + item.title.replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</li>';
+            return '<li>' + esc(item.title) + '</li>';
         }).join('');
 
         const more = allItems.length > maxShown
