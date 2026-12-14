@@ -37,11 +37,21 @@ function stop(string $msg): never
 
 // Выполнение запроса с записью ошибки в error_log.
 // Ответ клиенту не прерываем (трекер не должен падать из-за статистики), но сбой больше не теряется.
+// InnoDB: при deadlock (1213) или lock wait timeout (1205) MySQL откатывает только этот оператор
+// (явных транзакций в анонсе нет, каждый запрос — своя транзакция), поэтому его безопасно повторить.
+// Под нагрузкой (клиент стартует и анонсит сотни раздач разом) это убирает ошибки «SQL error» в клиенте.
 function dbx(mysqli_stmt $stmt, string $ctx): bool
 {
-    if (mysqli_stmt_execute($stmt)) return true;
-    error_log('announce.php: ' . $ctx . ': ' . mysqli_stmt_error($stmt));
-    return false;
+    for ($try = 1; ; $try++) {
+        if (mysqli_stmt_execute($stmt)) return true;
+        $errno = mysqli_stmt_errno($stmt);
+        if (($errno === 1213 || $errno === 1205) && $try < 4) {
+            usleep(random_int(20000, 80000) * $try);   // 20–80 мс, растёт с каждой попыткой; разброс, чтобы не столкнуться снова
+            continue;
+        }
+        error_log('announce.php: ' . $ctx . ': ' . mysqli_stmt_error($stmt) . ($try > 1 ? " (after {$try} tries)" : ''));
+        return false;
+    }
 }
 
 // Выполняет SELECT и безопасно получает результат. При SQL-сбое возвращает false,
@@ -402,6 +412,10 @@ mysqli_report(MYSQLI_REPORT_OFF);
 $db = @mysqli_connect($mysql_host, $mysql_user, $mysql_pass, $mysql_db);
 if (!$db) stop($l['cerror']);
 mysqli_set_charset($db, 'utf8mb4');
+// InnoDB: READ COMMITTED вместо REPEATABLE READ — без блокировок диапазонов (gap locks).
+// Иначе пересчёт «seeders = (SELECT COUNT(*) FROM peers ...)» блокирует диапазон пиров раздачи,
+// и параллельный INSERT INTO peers той же раздачи ловит deadlock. На MyISAM ни на что не влияет.
+@mysqli_query($db, 'SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED');
 
 // ── Загрузка торрента и пользователя ─────────────────────
 

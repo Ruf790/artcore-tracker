@@ -2856,7 +2856,7 @@ CREATE TABLE IF NOT EXISTS `peers` (
   KEY `last_action` (`last_action`),
   KEY `userid` (`userid`),
   KEY `passkey` (`passkey`),
-  KEY `torrent` (`torrent`),
+  KEY `torrent_seeder` (`torrent`,`seeder`),
   KEY `peer_id` (`peer_id`,`seeder`)
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4;
 
