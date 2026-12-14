@@ -835,6 +835,10 @@ public function validate_user(): bool
             }
         }
 
+        // Subtitles stay, the author becomes 0 (shown as Unknown; no clash if the id is ever reused)
+        [$ph, $ids] = $this->deleteUidsPlaceholders();
+        $db->sql_query_prepared("UPDATE subs SET userid = 0 WHERE userid IN ({$ph})", $ids);
+
         [$ph, $ids] = $this->deleteUidsPlaceholders();
         $db->sql_query_prepared("UPDATE privatemessages SET fromid = 0 WHERE fromid IN ({$ph})", $ids);
 
@@ -893,6 +897,8 @@ public function validate_user(): bool
 			'claims'                   => 'uid',   // claimed torrents
             'exam_progress'            => 'uid',   // exams and tasks
             'exam_users'               => 'uid',
+            'subs_requests'            => 'userid', // subtitle requests (any status); bounty in escrow goes with the user
+            // 'subs' is NOT here on purpose: subtitles the user uploaded stay on the torrents
         ];
 
         foreach ($tables as $table => $col) {
