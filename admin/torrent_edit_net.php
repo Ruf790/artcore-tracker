@@ -136,7 +136,46 @@ function te_bencode(mixed $v): string
 
 function te_ip_is_public(string $ip): bool
 {
-    return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+    $bin = @inet_pton($ip);
+    if ($bin === false) {
+        return false;
+    }
+    // IPv6 с вложенным IPv4 (::ffff:a.b.c.d, ::a.b.c.d, 64:ff9b::/96 NAT64) — проверяем вложенный IPv4:
+    // в ряде версий PHP filter_var пропускает ::ffff:127.0.0.1 и ::ffff:10.0.0.1.
+    if (strlen($bin) === 16) {
+        $p12 = substr($bin, 0, 12);
+        if ($p12 === str_repeat("\0", 10) . "\xff\xff" || $p12 === str_repeat("\0", 12)
+            || $p12 === "\x00\x64\xff\x9b" . str_repeat("\0", 8)) {
+            $v4 = (string) inet_ntop(substr($bin, 12));
+            return $v4 !== '0.0.0.0' && te_ip_is_public($v4);
+        }
+        // 6to4 (2002::/16) — IPv4 в байтах 2..5
+        if (substr($bin, 0, 2) === "\x20\x02") {
+            return te_ip_is_public((string) inet_ntop(substr($bin, 2, 4)));
+        }
+    }
+    if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+        return false;
+    }
+    if (strlen($bin) === 4) {
+        $n = unpack('N', $bin)[1];
+        // диапазоны, которые filter_var пропускает не во всех версиях PHP
+        foreach ([
+            ['0.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['192.0.0.0', 24],
+            ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4],
+        ] as [$net, $bits]) {
+            $mask = (0xFFFFFFFF << (32 - $bits)) & 0xFFFFFFFF;
+            if (($n & $mask) === (unpack('N', inet_pton($net))[1] & $mask)) {
+                return false;
+            }
+        }
+    } else {
+        $b0 = ord($bin[0]);
+        if ($b0 === 0xff || ($b0 & 0xfe) === 0xfc || ($b0 === 0xfe && (ord($bin[1]) & 0xc0) === 0x80)) {
+            return false;   // multicast, ULA fc00::/7, link-local fe80::/10
+        }
+    }
+    return true;
 }
 
 function te_net_allowed(string $ip): bool
@@ -169,19 +208,24 @@ function te_resolve(string $host): array
     return array_values(array_unique([...$v4, ...$v6]));
 }
 
-/** Первый разрешённый IP хоста или null (+ причина). @return array{0:?string,1:string} */
+/**
+ * Первый разрешённый IP хоста или null (+ причина и машинный код).
+ * Код не зависит от языкового файла: 'ok' | 'dns' | 'private'.
+ *
+ * @return array{0:?string,1:string,2:string}
+ */
 function te_resolve_allowed(string $host): array
 {
     $ips = te_resolve($host);
     if (!$ips) {
-        return [null, te_t('dns_the_name_does_not_resolve')];
+        return [null, te_t('dns_the_name_does_not_resolve'), 'dns'];
     }
     foreach ($ips as $ip) {
         if (te_net_allowed($ip)) {
-            return [$ip, ''];
+            return [$ip, '', 'ok'];
         }
     }
-    return [null, te_t('address_in_a_private_range_blocked')];
+    return [null, te_t('address_in_a_private_range_blocked'), 'private'];
 }
 
 function te_endpoint(string $proto, string $ip, int $port): string
@@ -258,9 +302,9 @@ function te_udp_probe_many(array $urls, array $hashes = [], string $mode = 'scra
             $results[$url] = te_probe_result($url, 'error', te_t('the_url_has_no_host_or'));
             continue;
         }
-        [$ip, $why] = te_resolve_allowed($host);
+        [$ip, $why, $code] = te_resolve_allowed($host);
         if ($ip === null) {
-            $results[$url] = te_probe_result($url, str_contains($why, 'SSRF') ? 'blocked' : 'error', $why);
+            $results[$url] = te_probe_result($url, $code === 'private' ? 'blocked' : 'error', $why);
             continue;
         }
         $sock = @stream_socket_client(te_endpoint('udp', $ip, $port), $errno, $errstr, 1.0);
@@ -292,7 +336,7 @@ function te_udp_probe_many(array $urls, array $hashes = [], string $mode = 'scra
                 . ($hashes[0] ?? str_repeat("\0", 20))
                 . '-TE0100-' . random_bytes(12)
                 . pack('JJJ', 0, 1 << 30, 0)                       // downloaded, left, uploaded
-                . pack('NNNN', 2, 0, random_int(0, 0xFFFFFFFF), 0xFFFFFFFF) // event=started, ip, key, num_want=-1
+                . pack('NNNN', 0, 0, random_int(0, 0xFFFFFFFF), 0xFFFFFFFF) // event=none (не регистрируемся в рое как «started»), ip, key, num_want=-1
                 . pack('n', 6881);
         } else {
             $pkt = $j['conn'] . pack('NN', 2, $tx) . implode('', $hashes);
@@ -584,9 +628,9 @@ function te_http_probe_many(array $urls, array $hashes = [], ?float $timeout = n
             continue;
         }
         $port = (int) ($p['port'] ?? ($scheme === 'https' ? 443 : 80));
-        [$ip, $why] = te_resolve_allowed((string) $p['host']);
+        [$ip, $why, $code] = te_resolve_allowed((string) $p['host']);
         if ($ip === null) {
-            $results[$url] = te_probe_result($url, str_contains($why, 'SSRF') ? 'blocked' : 'error', $why);
+            $results[$url] = te_probe_result($url, $code === 'private' ? 'blocked' : 'error', $why);
             continue;
         }
         $base         = ['host' => (string) $p['host'], 'port' => $port, 'ip' => $ip];
@@ -734,7 +778,9 @@ function te_parse_magnet(string $uri): array
             continue;
         }
         [$k, $v] = array_pad(explode('=', $pair, 2), 2, '');
-        $params[strtolower(urldecode($k))][] = urldecode($v);
+        $k = strtolower(rawurldecode($k));
+        // «+» как пробел — только в имени (dn); в tr= и прочих «+» может быть частью URL (passkey и т.п.)
+        $params[$k][] = $k === 'dn' ? urldecode($v) : rawurldecode($v);
     }
 
     $v1 = $v2 = null;
@@ -1348,6 +1394,11 @@ function te_magnet_fetch(string $uri, ?float $budget = null): array
         throw new RuntimeException(te_t('a_corrupted_info_dictionary_was_received'));
     }
     $name = $d['name.utf-8'] ?? $d['name'] ?? $mg['name'] ?? 'magnet';
+
+    // v2/hybrid: «piece layers» лежат вне info и по ut_metadata не передаются — .torrent будет неполным для v2
+    if (($d['meta version'] ?? 0) === 2) {
+        $stats .= ' ' . te_t('magnet_v2_no_piece_layers');
+    }
 
     return [
         'raw'   => te_build_torrent($info, $mg['trackers']),

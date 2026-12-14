@@ -17,7 +17,22 @@ function te_t(string $key, string|int|float ...$args): string
     global $lang;
     $table = $lang->t_edit;
     $str   = (string) ($table[$key] ?? $key);
-    return $args ? vsprintf($str, $args) : $str;
+    if (!$args) {
+        return $str;
+    }
+    try {
+        return vsprintf($str, $args);
+    } catch (\ValueError) {
+        // перевод не совпал с аргументами (лишний «%», не хватает плейсхолдеров) — не роняем страницу
+        return $str . ' [' . implode(', ', array_map('strval', $args)) . ']';
+    }
+}
+
+/** Строка из $_POST; массив или отсутствие ключа -> $default (без warning «Array to string»). */
+function te_post_str(string $key, string $default = ''): string
+{
+    $v = $_POST[$key] ?? $default;
+    return is_scalar($v) ? (string) $v : $default;
 }
 
 /** Строки для JavaScript (ключи с префиксом js_). */
@@ -54,7 +69,6 @@ use Arokettu\Torrent\TorrentFile\V2\File as V2File;
 // НАСТРОЙКИ
 // ====================================================================
 const TE_MAX_UPLOAD = 5 * 1024 * 1024;                  // макс. размер .torrent, байт
-const TE_SKIP_AUTH  = false;                            // true — только для локальных тестов!
 const TE_STANDALONE = false;                            // true — страница сама выводит <html>, без stdhead()/stdfoot()
 const TE_AUTOLOAD   = __DIR__ . '/../vendor/autoload.php'; // composer autoload
 const TE_VERSION    = 'v4.0 · Torrent Editor';
@@ -95,15 +109,45 @@ function te_state_path(string $token): string
     return te_state_dir() . DIRECTORY_SEPARATOR . $token . '.json';
 }
 
-function te_state_save(string $token, array $state): void
+/**
+ * Атомарная запись: пишем во временный файл рядом и переименовываем.
+ * Читатель никогда не увидит пустой или недописанный файл (rename атомарен в пределах ФС).
+ */
+function te_atomic_write(string $path, string $data): bool
 {
-    // Удаляем старые временные состояния (старше двух часов).
-    $dir = te_state_dir();
+    $tmp = $path . '.' . bin2hex(random_bytes(6)) . '.tmp';
+    if (@file_put_contents($tmp, $data) !== strlen($data)) {
+        @unlink($tmp);
+        return false;
+    }
+    @chmod($tmp, 0600);
+    if (!@rename($tmp, $path)) {
+        @unlink($tmp);
+        return false;
+    }
+    return true;
+}
+
+/** Удаляет временные файлы редактора и пакетов старше двух часов (не чаще раза в 5 минут). */
+function te_gc(): void
+{
+    $dir    = te_state_dir();
+    $marker = $dir . DIRECTORY_SEPARATOR . '.gc';
+    if (is_file($marker) && (int) @filemtime($marker) > time() - 300) {
+        return;
+    }
+    @touch($marker);
     foreach (glob($dir . DIRECTORY_SEPARATOR . '*') ?: [] as $oldFile) {
-        if (is_file($oldFile) && @filemtime($oldFile) !== false && filemtime($oldFile) < time() - 7200) {
+        $mt = @filemtime($oldFile);
+        if (is_file($oldFile) && $mt !== false && $mt < time() - 7200) {
             @unlink($oldFile);
         }
     }
+}
+
+function te_state_save(string $token, array $state): void
+{
+    te_gc();
 
     $state['updated_at'] = time();
     $json = json_encode([
@@ -115,7 +159,7 @@ function te_state_save(string $token, array $state): void
         'item'      => (int) ($state['item'] ?? 0),
         'updated_at'=> $state['updated_at'],
     ], JSON_THROW_ON_ERROR);
-    if (file_put_contents(te_state_path($token), $json, LOCK_EX) === false) {
+    if (!te_atomic_write(te_state_path($token), $json)) {
         throw new RuntimeException(te_t('could_not_save_the_editor_temporary'));
     }
 }
@@ -129,8 +173,11 @@ function te_state_load(string $token): ?array
     if (!is_file($path)) {
         return null;
     }
-    $data = json_decode((string) file_get_contents($path), true);
-    if (!is_array($data) || time() - (int) ($data['updated_at'] ?? 0) > 7200) {
+    $data = json_decode((string) @file_get_contents($path), true);
+    if (!is_array($data)) {
+        return null;   // не удаляем: устаревшие файлы уберёт уборщик в te_state_save()
+    }
+    if (time() - (int) ($data['updated_at'] ?? 0) > 7200) {
         @unlink($path);
         return null;
     }
@@ -163,11 +210,8 @@ function te_state_delete(string $token): void
 require_once TE_AUTOLOAD;
 require_once __DIR__ . '/torrent_edit_net.php';
 
-/**
- * ПОДПРАВЬТЕ под движок вашего трекера (по умолчанию — TBDev-подобный $CURUSER['class']).
- * Если функция вернёт false, страница отдаст 403.
- */
-
+// Доступ: проверяется staff-панелью (константа STAFF_PANEL). Страница делает исходящие сетевые
+// запросы (DHT, пиры, трекеры) — пускайте сюда только администраторов.
 
 // ====================================================================
 // ХЕЛПЕРЫ
@@ -347,16 +391,16 @@ function form_from_post(): array
     }
 
     return [
-        'filename'   => (string) ($_POST['filename'] ?? 'edited.torrent'),
-        'announce'   => trim((string) ($_POST['announce'] ?? '')),
+        'filename'   => te_post_str('filename', 'edited.torrent'),
+        'announce'   => trim(te_post_str('announce')),
         'tiers'      => $strList($_POST['tiers'] ?? []) ?: [''],
-        'url_list'   => (string) ($_POST['url_list'] ?? ''),
-        'httpseeds'  => (string) ($_POST['httpseeds'] ?? ''),
-        'created'    => trim((string) ($_POST['created'] ?? '')),
-        'created_by' => (string) ($_POST['created_by'] ?? ''),
-        'comment'    => (string) ($_POST['comment'] ?? ''),
-        'private'    => (int) ($_POST['private'] ?? 0),
-        'name'       => (string) ($_POST['name'] ?? ''),
+        'url_list'   => te_post_str('url_list'),
+        'httpseeds'  => te_post_str('httpseeds'),
+        'created'    => trim(te_post_str('created')),
+        'created_by' => te_post_str('created_by'),
+        'comment'    => te_post_str('comment'),
+        'private'    => (int) te_post_str('private', '0'),
+        'name'       => te_post_str('name'),
         'files'      => $files,
     ];
 }
@@ -497,6 +541,11 @@ function apply_changes(TorrentFile $t, array $f, array $info): array
 
     if ($errors) {
         return [$errors, $t];
+    }
+
+    // Пустой primary при непустом announce-list: старые клиенты читают только «announce» — берём первый трекер.
+    if ($announce === '' && $tiers) {
+        $announce = $tiers[0][0];
     }
 
     // --- Применяем
@@ -652,8 +701,11 @@ function te_batch_load(string $token): ?array
     if (!preg_match('/^[a-f0-9]{64}$/', $token) || !is_file(te_batch_path($token))) {
         return null;
     }
-    $b = json_decode((string) file_get_contents(te_batch_path($token)), true);
-    if (!is_array($b) || !is_array($b['items'] ?? null) || time() - (int) ($b['updated_at'] ?? 0) > 7200) {
+    $b = json_decode((string) @file_get_contents(te_batch_path($token)), true);
+    if (!is_array($b) || !is_array($b['items'] ?? null)) {
+        return null;   // повреждён/недоступен — пакет не удаляем (устаревшее уберёт уборщик)
+    }
+    if (time() - (int) ($b['updated_at'] ?? 0) > 7200) {
         te_batch_delete($token);
         return null;
     }
@@ -662,8 +714,9 @@ function te_batch_load(string $token): ?array
 
 function te_batch_save(string $token, array $b): void
 {
+    te_gc();
     $b['updated_at'] = time();
-    if (file_put_contents(te_batch_path($token), json_encode($b, JSON_THROW_ON_ERROR), LOCK_EX) === false) {
+    if (!te_atomic_write(te_batch_path($token), json_encode($b, JSON_THROW_ON_ERROR))) {
         throw new RuntimeException(te_t('could_not_save_the_batch_state'));
     }
     foreach ($b['items'] as $it) {
@@ -701,7 +754,7 @@ function te_batch_add(string $token, array &$b, string $raw, string $name): arra
     }
 
     $id = (int) $b['next_id']++;
-    if (file_put_contents(te_batch_path($token, $id), $raw, LOCK_EX) === false) {
+    if (!te_atomic_write(te_batch_path($token, $id), $raw)) {
         throw new RuntimeException(te_t('could_not_save_the_file_to'));
     }
     $item = [
@@ -744,7 +797,7 @@ function te_batch_put(string $token, array &$b, int $id, string $raw, ?string $n
         }
         $t    = TorrentFile::loadFromString($raw);
         $info = te_info($t);
-        if (file_put_contents(te_batch_path($token, $id), $raw, LOCK_EX) === false) {
+        if (!te_atomic_write(te_batch_path($token, $id), $raw)) {
             throw new RuntimeException(te_t('could_not_write_the_file_to'));
         }
         $b['items'][$k] = array_merge($it, [
@@ -791,15 +844,15 @@ function te_batch_ops_from_post(): array
     };
     return [
         'trk_mode'     => $pick('trk_mode', ['keep', 'replace', 'add', 'remove', 'find'], 'keep'),
-        'trk_list'     => te_split_lines((string) ($_POST['trk_list'] ?? '')),
+        'trk_list'     => te_split_lines(te_post_str('trk_list')),
         'trk_separate' => !empty($_POST['trk_separate']),
-        'trk_find'     => (string) ($_POST['trk_find'] ?? ''),
-        'trk_repl'     => (string) ($_POST['trk_repl'] ?? ''),
+        'trk_find'     => te_post_str('trk_find'),
+        'trk_repl'     => te_post_str('trk_repl'),
         'prune_dead'   => !empty($_POST['prune_dead']),
         'comment_mode' => $pick('comment_mode', ['keep', 'set', 'clear'], 'keep'),
-        'comment'      => (string) ($_POST['comment'] ?? ''),
+        'comment'      => te_post_str('comment'),
         'by_mode'      => $pick('by_mode', ['keep', 'set', 'clear'], 'keep'),
-        'by'           => (string) ($_POST['by'] ?? ''),
+        'by'           => te_post_str('by'),
         'date_mode'    => $pick('date_mode', ['keep', 'now', 'clear'], 'keep'),
         'clear_seeds'  => !empty($_POST['clear_seeds']),
         'private'      => $pick('private', ['keep', 'on', 'off'], 'keep'),
@@ -1025,7 +1078,8 @@ function te_batch_zip(string $token, array $b, array $ids): string
     if (!class_exists(ZipArchive::class)) {
         throw new RuntimeException(te_t('the_php_zip_extension_ziparchive_is'));
     }
-    $tmp = tempnam(sys_get_temp_dir(), 'tez');
+    // в папке редактора: если удаление не случится, файл уберёт te_gc()
+    $tmp = tempnam(te_state_dir(), 'tez');
     $zip = new ZipArchive();
     if ($tmp === false || $zip->open($tmp, ZipArchive::OVERWRITE) !== true) {
         throw new RuntimeException(te_t('could_not_create_the_zip_archive'));
@@ -1110,7 +1164,7 @@ function te_diff(array $a, array $b, int $maxPairs = 50): array
         }
         return false;
     };
-    $fmtDate = static fn(?int $ts): string => $ts === null ? '' : date('Y-m-d H:i', $ts);
+    $fmtDate = static fn(?int $ts): string => $ts === null ? '' : gmdate('Y-m-d H:i:s', $ts) . ' UTC';   // как в форме
 
     if ($a['name'] !== $b['name']) {
         $rows[] = ['f' => te_t('name_name'), 'old' => $a['name'], 'new' => $b['name']];
@@ -1227,13 +1281,13 @@ function te_batch_dead(string $token, array &$b, array $ids): array
 /** Обработчики fetch-запросов страницы (отвечают JSON). */
 function te_ajax(string $action): array
 {
-    $csrfOk = static fn(string $expected): bool => hash_equals($expected, (string) ($_POST['csrf'] ?? ''));
+    $csrfOk = static fn(string $expected): bool => hash_equals($expected, te_post_str('csrf'));
 
     if ($action === 'magnet_fetch') {
-        if (!verify_post_check((string) ($_POST['post_key'] ?? ''), true)) {
+        if (!verify_post_check(te_post_str('post_key'), true)) {
             throw new RuntimeException(te_t('invalid_authorization_token_reload_the_page'));
         }
-        $bt = (string) ($_POST['batch'] ?? '');
+        $bt = te_post_str('batch');
         if ($bt !== '') {
             $b = te_batch_load($bt);
             if ($b === null) {
@@ -1243,7 +1297,7 @@ function te_ajax(string $action): array
                 throw new RuntimeException(te_t('invalid_csrf_token'));
             }
         }
-        $r = te_magnet_fetch((string) ($_POST['magnet'] ?? ''));
+        $r = te_magnet_fetch(te_post_str('magnet'));
 
         $b = $bt !== '' ? te_batch_load($bt) : null;       // перечитываем: за время загрузки пакет мог измениться
         if ($b === null) {
@@ -1255,7 +1309,7 @@ function te_ajax(string $action): array
     }
 
     if ($action === 'check_trackers') {
-        $state = te_state_load((string) ($_POST['state'] ?? ''));
+        $state = te_state_load(te_post_str('state'));
         if ($state === null) {
             throw new RuntimeException(te_t('the_editor_state_has_expired_upload'));
         }
@@ -1273,7 +1327,7 @@ function te_ajax(string $action): array
     }
 
     if ($action === 'preview') {
-        $state = te_state_load((string) ($_POST['state'] ?? ''));
+        $state = te_state_load(te_post_str('state'));
         if ($state === null) {
             throw new RuntimeException(te_t('the_editor_state_has_expired_upload'));
         }
@@ -1289,7 +1343,7 @@ function te_ajax(string $action): array
     }
 
     if ($action === 'batch_preview') {
-        $bt = (string) ($_POST['batch'] ?? '');
+        $bt = te_post_str('batch');
         $b  = te_batch_load($bt);
         if ($b === null) {
             throw new RuntimeException(te_t('the_batch_was_not_found_or'));
@@ -1308,14 +1362,21 @@ function te_ajax(string $action): array
         $rep = null;
         if ($ops['prune_dead']) {
             $rep = te_batch_dead($bt, $b, $ids);
-            te_batch_save($bt, $b);
+            // Проверка трекеров идёт долго: за это время пакет мог измениться (например, добавлен magnet).
+            // Перечитываем и дописываем только кэш, иначе старая копия затрёт свежие изменения.
+            $fresh = te_batch_load($bt);
+            if ($fresh !== null) {
+                $fresh['dead_cache'] = $b['dead_cache'];
+                te_batch_save($bt, $fresh);
+                $b = $fresh;
+            }
         }
 
         return ['ok' => true, 'dead_report' => $rep] + te_batch_preview($bt, $b, $ids, $ops, $rep['dead'] ?? []);
     }
 
     // batch_check
-    $b = te_batch_load((string) ($_POST['batch'] ?? ''));
+    $b = te_batch_load(te_post_str('batch'));
     if ($b === null) {
         throw new RuntimeException(te_t('the_batch_was_not_found_or'));
     }
@@ -1323,7 +1384,7 @@ function te_ajax(string $action): array
         throw new RuntimeException(te_t('invalid_csrf_token'));
     }
     $ids = array_map('intval', is_array($_POST['sel'] ?? null) ? $_POST['sel'] : []);
-    $map = te_batch_trackers((string) $_POST['batch'], $b, $ids);
+    $map = te_batch_trackers(te_post_str('batch'), $b, $ids);
     $out = [];
     foreach (te_probe_trackers(array_map('strval', array_keys($map)), [], TE_PROBE_RETRIES) as $url => $r) {
         $r['torrents'] = $map[$url] ?? 0;
@@ -1346,7 +1407,7 @@ $batch      = null;
 $batchToken = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $action = (string) ($_POST['action'] ?? '');
+    $action = te_post_str('action');
 
     // кнопки «в редактор» / «убрать» внутри таблицы пакета
     if (isset($_POST['edit'])) {
@@ -1371,7 +1432,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     } elseif ($action === 'upload') {
         $files = te_uploaded_files('torrent');
-        if (!verify_post_check((string) ($_POST['post_key'] ?? ''), true)) {
+        if (!verify_post_check(te_post_str('post_key'), true)) {
             $errors[] = te_t('invalid_authorization_token_reload_the_page_2');
         } elseif (!$files) {
             $errors[] = te_t('the_file_was_not_uploaded');
@@ -1410,13 +1471,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     } elseif (str_starts_with($action, 'batch_')) {
-        $batchToken = (string) ($_POST['batch'] ?? '');
+        $batchToken = te_post_str('batch');
         $batch = te_batch_load($batchToken);
 
         if ($batch === null) {
             $errors[] = te_t('the_batch_was_not_found_or_2');
             $batchToken = '';
-        } elseif (!hash_equals($batch['csrf'], (string) ($_POST['csrf'] ?? ''))) {
+        } elseif (!hash_equals($batch['csrf'], te_post_str('csrf'))) {
             http_response_code(400);
             exit(te_t('invalid_csrf_token'));
         } else {
@@ -1478,6 +1539,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         if ($ops['prune_dead']) {
                             $rep  = te_batch_dead($batchToken, $batch, $ids);
                             $dead = $rep['dead'];
+                            // перечитываем пакет после долгой проверки, чтобы не затереть параллельные изменения
+                            $fresh = te_batch_load($batchToken);
+                            if ($fresh !== null) {
+                                $fresh['dead_cache'] = $batch['dead_cache'];
+                                $batch = $fresh;
+                            }
                         }
                         $st = te_batch_apply($batchToken, $batch, $ids, $ops, $dead);
                         te_batch_save($batchToken, $batch);
@@ -1493,6 +1560,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     case 'batch_zip':
                         $zipIds = $ids ?: array_map(static fn(array $it): int => (int) $it['id'], $batch['items']);
                         $tmp = te_batch_zip($batchToken, $batch, $zipIds);
+                        ignore_user_abort(true);   // при обрыве загрузки всё равно дойдём до unlink
+                        register_shutdown_function(static fn() => @unlink($tmp));
                         te_clean_output();
                         header('Content-Type: application/zip');
                         header('Content-Length: ' . filesize($tmp));
@@ -1516,13 +1585,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     } else {
-        $stateToken = (string) ($_POST['state'] ?? '');
+        $stateToken = te_post_str('state');
         $state = te_state_load($stateToken);
 
         if ($state === null) {
             $errors[] = te_t('the_temporary_state_was_not_found');
             $stateToken = '';
-        } elseif (!hash_equals($state['csrf'], (string) ($_POST['csrf'] ?? ''))) {
+        } elseif (!hash_equals($state['csrf'], te_post_str('csrf'))) {
             http_response_code(400);
             exit(te_t('invalid_csrf_token'));
         } elseif ($action === 'reset' || $action === 'back_batch') {
@@ -2362,7 +2431,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <span class="st-badge st-soft-muted ms-1"><?= count($files) ?></span>
             </div>
             <div class="table-responsive">
-                <table class="table table-hover align-middle mb-0">
+                <table class="table table-hover align-middle mb-0" id="te-files-table">
                     <thead>
                         <tr>
                             <th class="ps-3" style="width:3rem">#</th>
@@ -2466,48 +2535,45 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!box.children.length) addTier();
     });
 
-    // Drag & Drop для первоначальной загрузки.
-    const drop = document.getElementById('drop-zone');
-    const uploadInput = document.getElementById('torrent');
-    if (drop && uploadInput) {
-        drop.addEventListener('click', () => uploadInput.click());
-        ['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('bg-body-secondary'); }));
-        ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('bg-body-secondary'); }));
-        drop.addEventListener('drop', e => { if (e.dataTransfer.files.length) { uploadInput.files = e.dataTransfer.files; drop.querySelector('.fw-semibold').textContent = uploadInput.files[0].name; } });
-        uploadInput.addEventListener('change', () => { if (uploadInput.files.length) drop.querySelector('.fw-semibold').textContent = uploadInput.files[0].name; });
-    }
-
     // Массовые операции над tracker URL.
+    // Primary announce не трогаем, структуру тиров (основной / резервные) сохраняем.
     const trackerAreas = () => [...document.querySelectorAll('#tiers textarea[name="tiers[]"]')];
     const trackerResult = document.getElementById('tracker-tool-result');
+    const tierLines = a => a.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
     const allTrackerLines = () => {
         const primary = document.getElementById('announce');
-        return [...(primary && primary.value.trim() ? [primary.value.trim()] : []), ...trackerAreas().flatMap(a => a.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean))];
+        return [...(primary && primary.value.trim() ? [primary.value.trim()] : []), ...trackerAreas().flatMap(tierLines)];
     };
-    const writeTrackerLines = lines => {
-        const primary = document.getElementById('announce');
-        if (primary) primary.value = '';
-        const areas = trackerAreas();
-        if (!areas.length) addTier();
-        trackerAreas().forEach((a, i) => { a.value = (lines.slice(i * 5, i * 5 + 5)).join('\n'); });
-        const remaining = lines.slice(trackerAreas().length * 5);
-        if (remaining.length) { addTier(); trackerAreas().at(-1).value = remaining.join('\n'); }
-    };
+    const changed = el => el.dispatchEvent(new Event('input', {bubbles: true}));   // черновик + сброс предпросмотра
     document.getElementById('dedupe-trackers')?.addEventListener('click', () => {
-        const lines = allTrackerLines(); const unique = [...new Set(lines)];
-        writeTrackerLines(unique); if (trackerResult) trackerResult.textContent = teT('js_duplicates_removed', lines.length - unique.length);
+        // URL, встречающийся в нескольких тирах, остаётся в первом; пустые тиры убираются
+        const seen = new Set(); let removed = 0;
+        trackerAreas().forEach(a => {
+            const lines = tierLines(a), keep = lines.filter(u => !seen.has(u) && seen.add(u));
+            removed += lines.length - keep.length;
+            if (keep.length !== lines.length || a.value !== keep.join('\n')) { a.value = keep.join('\n'); changed(a); }
+        });
+        const areas = trackerAreas();
+        areas.forEach(a => { if (!a.value && trackerAreas().length > 1) a.closest('.te-tier').remove(); });
+        if (trackerResult) trackerResult.textContent = teT('js_duplicates_removed', removed);
     });
     document.getElementById('sort-trackers')?.addEventListener('click', () => {
-        const lines = allTrackerLines().sort((a,b) => a.localeCompare(b));
-        writeTrackerLines(lines); if (trackerResult) trackerResult.textContent = teT('js_urls_sorted_alphabetically');
+        // сортировка внутри каждого тира — порядок тиров (приоритет) не меняется
+        trackerAreas().forEach(a => {
+            const v = tierLines(a).sort((x, y) => x.localeCompare(y)).join('\n');
+            if (v !== a.value) { a.value = v; changed(a); }
+        });
+        if (trackerResult) trackerResult.textContent = teT('js_urls_sorted_alphabetically');
     });
     document.getElementById('replace-trackers')?.addEventListener('click', () => {
         const from = prompt(teT('js_what_to_replace')); if (from === null || from === '') return;
         const to = prompt(teT('js_replace_with_what')); if (to === null) return;
         let count = 0;
         const primary = document.getElementById('announce');
-        if (primary && primary.value.includes(from)) { count += primary.value.split(from).length - 1; primary.value = primary.value.split(from).join(to); }
-        trackerAreas().forEach(a => { count += a.value.split(from).length - 1; a.value = a.value.split(from).join(to); });
+        [primary, ...trackerAreas()].forEach(a => {
+            if (!a || !a.value.includes(from)) return;
+            count += a.value.split(from).length - 1; a.value = a.value.split(from).join(to); changed(a);
+        });
         if (trackerResult) trackerResult.textContent = teT('js_replacements_done', count);
     });
     document.getElementById('validate-trackers')?.addEventListener('click', () => {
@@ -2549,16 +2615,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Экспорт списка файлов без обращения к серверу.
     const downloadText = (name, content, type) => { const a = document.createElement('a'); const url = URL.createObjectURL(new Blob([content], {type})); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url); };
-    const fileRows = [...document.querySelectorAll('table tbody tr')].map(tr => {
+    // \u0441\u0442\u0440\u043E\u043A\u0438 \u0441\u043E\u0431\u0438\u0440\u0430\u044E\u0442\u0441\u044F \u0432 \u043C\u043E\u043C\u0435\u043D\u0442 \u043A\u043B\u0438\u043A\u0430 \u2014 \u0447\u0442\u043E\u0431\u044B \u0432 \u044D\u043A\u0441\u043F\u043E\u0440\u0442 \u043F\u043E\u043F\u0430\u043B\u0438 \u043E\u0442\u0440\u0435\u0434\u0430\u043A\u0442\u0438\u0440\u043E\u0432\u0430\u043D\u043D\u044B\u0435 \u043F\u0443\u0442\u0438
+    const fileRows = () => [...document.querySelectorAll('#te-files-table tbody tr')].map(tr => {
         const input = tr.querySelector('input'); const cells = tr.querySelectorAll('td');
         return {path: input ? input.value : (cells[1]?.innerText.trim() || ''), size: cells[2]?.innerText.trim() || ''};
     });
-    document.getElementById('export-files-txt')?.addEventListener('click', () => downloadText('torrent-files.txt', fileRows.map(x => `${x.path}\t${x.size}`).join('\n'), 'text/plain;charset=utf-8'));
-    document.getElementById('export-files-csv')?.addEventListener('click', () => downloadText('torrent-files.csv', '\uFEFF' + [teT('js_path_size'), ...fileRows.map(x => `"${x.path.replace(/"/g,'""')}","${x.size.replace(/"/g,'""')}"`)].join('\n'), 'text/csv;charset=utf-8'));
+    const csvCell = v => { v = String(v); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };   // \u0437\u0430\u0449\u0438\u0442\u0430 \u043E\u0442 \u0444\u043E\u0440\u043C\u0443\u043B \u0432 Excel
+    document.getElementById('export-files-txt')?.addEventListener('click', () => downloadText('torrent-files.txt', fileRows().map(x => `${x.path}\t${x.size}`).join('\n'), 'text/plain;charset=utf-8'));
+    document.getElementById('export-files-csv')?.addEventListener('click', () => downloadText('torrent-files.csv', '\uFEFF' + [teT('js_path_size'), ...fileRows().map(x => csvCell(x.path) + ',' + csvCell(x.size))].join('\n'), 'text/csv;charset=utf-8'));
 
     document.getElementById('clear-metadata')?.addEventListener('click', () => {
         if (!confirm(teT('js_clear_the_creation_date_created_by'))) return;
-        ['created','created_by','comment','url_list','httpseeds'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+        ['created','created_by','comment','url_list','httpseeds'].forEach(id => { const el = document.getElementById(id); if (el && el.value !== '') { el.value = ''; changed(el); } });
     });
 
     // Автосохранение черновика в браузере (не PHP-сессия и не серверный файл).
@@ -2569,22 +2637,30 @@ document.addEventListener('DOMContentLoaded', () => {
         let saveTimer = null;
         const stateId = editor.querySelector('input[name="state"]')?.value || 'torrent-editor';
         const draftKey = 'torrent-editor-draft-' + stateId;
+        // Поля с одинаковым именем (tiers[]) хранятся массивом по порядку, иначе все тиры
+        // при восстановлении получили бы содержимое последнего.
+        const SKIP = ['csrf', 'state', 'action'];
+        const fields = () => [...editor.elements].filter(el => el.name && !SKIP.includes(el.name) && el.type !== 'submit' && el.type !== 'button');
         const saveDraft = () => {
             const values = {};
-            [...editor.elements].forEach(el => {
-                if (!el.name || ['csrf','state','action'].includes(el.name)) return;
-                if (el.type === 'checkbox' || el.type === 'radio') values[el.name] = el.checked;
-                else values[el.name] = el.value;
-            });
-            try { localStorage.setItem(draftKey, JSON.stringify({savedAt: Date.now(), values})); } catch (_) {}
+            fields().forEach(el => { (values[el.name] ??= []).push(el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value); });
+            try { localStorage.setItem(draftKey, JSON.stringify({v: 2, savedAt: Date.now(), values})); } catch (_) {}
         };
         try {
             const draft = JSON.parse(localStorage.getItem(draftKey) || 'null');
-            if (draft && draft.values && Date.now() - draft.savedAt < 86400000 && confirm(teT('js_a_local_draft_was_found_restore'))) {
-                [...editor.elements].forEach(el => {
-                    if (!el.name || !(el.name in draft.values) || ['csrf','state','action'].includes(el.name)) return;
-                    if (el.type === 'checkbox' || el.type === 'radio') el.checked = !!draft.values[el.name];
-                    else el.value = draft.values[el.name];
+            if (draft && draft.v === 2 && draft.values && Date.now() - draft.savedAt < 86400000 && confirm(teT('js_a_local_draft_was_found_restore'))) {
+                // сначала приводим число тиров к сохранённому
+                const want = Math.max(1, (draft.values['tiers[]'] || []).length);
+                while (trackerAreas().length < want) addTier();
+                while (trackerAreas().length > want) trackerAreas().at(-1).closest('.te-tier').remove();
+                const idx = {};
+                fields().forEach(el => {
+                    const list = draft.values[el.name];
+                    if (!Array.isArray(list)) return;
+                    const i = idx[el.name] = (idx[el.name] ?? -1) + 1;
+                    if (i >= list.length) return;
+                    if (el.type === 'checkbox' || el.type === 'radio') el.checked = !!list[i];
+                    else el.value = String(list[i]);
                 });
                 dirty = true;
                 summary.textContent = teT('js_the_draft_was_restored_from_browser');

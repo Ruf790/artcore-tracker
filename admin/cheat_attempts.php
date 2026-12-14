@@ -344,6 +344,9 @@ stdhead($lang->cheat_attempts['page_title']);
                 'fake_completed_no_data'       => $lang->cheat_attempts['reason_fake_completed_no_data'],
                 'multi_ip_same_peer_id'        => $lang->cheat_attempts['reason_multi_ip_same_peer_id'],
                 'too_many_torrents_single_ip'  => $lang->cheat_attempts['reason_too_many_torrents_single_ip'],
+                'counter_reset'                => $lang->cheat_attempts['reason_counter_reset'],
+                'upload_rate_exceeded'         => $lang->cheat_attempts['reason_upload_rate_exceeded'],
+                'unverified_upload'            => $lang->cheat_attempts['reason_unverified_upload'],
             ];
 
             // Человеческие описания деталей
@@ -383,6 +386,18 @@ stdhead($lang->cheat_attempts['page_title']);
                         return ags_fmt($lang->cheat_attempts['detail_instant_stop_after_complete'], $m[1] ?? '?');
                     case 'banned_cheat_client':
                         return $lang->cheat_attempts['detail_banned_cheat_client'];
+                    case 'counter_reset':
+                        preg_match('/up (\d+)->(\d+)/', $detail, $m);
+                        $from = isset($m[1]) ? number_format((int)$m[1] / 1024 / 1024, 1) . $mb : '?';
+                        $to   = isset($m[2]) ? number_format((int)$m[2] / 1024 / 1024, 1) . $mb : '?';
+                        return ags_fmt($lang->cheat_attempts['detail_counter_reset'], $from, $to);
+                    case 'upload_rate_exceeded':
+                        preg_match('/claimed=(\d+)B over (\d+)s/', $detail, $m);
+                        $claimed = isset($m[1]) ? number_format((int)$m[1] / 1024 / 1024, 1) . $mb : '?';
+                        return ags_fmt($lang->cheat_attempts['detail_upload_rate_exceeded'], $claimed, $m[2] ?? '?');
+                    case 'unverified_upload':
+                        preg_match('/([\d.]+) GiB.*over (\d+) windows/', $detail, $m);
+                        return ags_fmt($lang->cheat_attempts['detail_unverified_upload'], $m[1] ?? '?', $m[2] ?? '?');
                     default:
                         return htmlspecialchars($detail);
                 }
