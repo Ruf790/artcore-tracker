@@ -10,6 +10,8 @@ $language['mass_reseed'] = array (
 	'pane_form'         => 'Запрос пересида',
 	'pane_form_sub'     => 'Личное сообщение с просьбой снова встать на раздачу',
 	'btn_back'          => 'К списку',
+	
+	'lbl_no_recipients' => 'Некому отправить запрос',
 
 	// ── KPI tiles ──
 	'kpi_dead'          => 'Мёртвые раздачи',

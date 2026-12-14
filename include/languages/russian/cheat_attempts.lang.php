@@ -67,6 +67,9 @@ $language['cheat_attempts'] = array (
 	'reason_fake_completed_no_data'       => '🎭 Ложное завершение (без данных)',
 	'reason_multi_ip_same_peer_id'        => '🌐 Несколько IP',
 	'reason_too_many_torrents_single_ip'  => '🌊 Флуд с одного IP',
+	'reason_counter_reset'                => '🔄 Сброс счётчика',
+	'reason_upload_rate_exceeded'         => '🚀 Отдача выше лимита',
+	'reason_unverified_upload'            => '🔍 Неподтверждённая отдача',
 
 	// ── Detail descriptions (output as-is) ────────────────
 	'detail_announce_spam'                => 'Повторный анонс всего через {1} с (минимум — 30 с)',
@@ -80,6 +83,9 @@ $language['cheat_attempts'] = array (
 	'detail_extreme_ratio'                => 'Подозрительно высокий рейтинг: {1}:1',
 	'detail_instant_stop_after_complete'  => 'Ушёл с раздачи через {1} с после завершения загрузки',
 	'detail_banned_cheat_client'          => 'Используется известный клиент для накрутки рейтинга',
+	'detail_counter_reset'                => 'Счётчик отдачи клиента уехал вниз ({1} → {2}) — возможен фарм рейтинга',
+	'detail_upload_rate_exceeded'         => 'Заявлено {1} отдачи за {2} с — выше физического предела',
+	'detail_unverified_upload'            => '{1} ГиБ отдачи не подтверждено скачиванием роя ({2} окон)',
 	'unit_mb'                             => 'МБ',
 
 	// ── JS strings ────────────────────────────────────────
