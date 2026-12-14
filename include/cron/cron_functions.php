@@ -77,13 +77,31 @@ function logcronaction(string $filename, int $queryCount, float $executeTime): v
 }
 
 /**
- * Calculate deadtime for peers (based on announce interval)
+ * Longer announce intervals for old torrents: [age in days => seconds].
+ * MUST match OLD_TORRENT_INTERVALS in announce.php (the client announces that rarely, so the cron must wait as long).
  */
-//function deadtime(): int
-//{
-    //$announceInterval = 900; // 15 minutes default
-    //return TIMENOW - (int)floor($announceInterval * 1.3);
-//}
+const PEER_OLD_INTERVALS = [30 => 3600, 7 => 2700];
+
+/**
+ * SQL expression: the announce interval of a torrent, by its age (same rule as announce.php).
+ * $addedCol — the torrents.added column of the query (e.g. 't.added'); NULL (no such torrent) gives the base interval.
+ */
+function peer_interval_sql(string $addedCol, int $base): string
+{
+    $sql = 'CASE';
+    foreach (PEER_OLD_INTERVALS as $days => $seconds) {   // oldest first, the first match wins (as the break in announce.php)
+        $sql .= ' WHEN ' . $addedCol . ' <= ' . (TIMENOW - (int)$days * 86400) . ' THEN ' . max($base, (int)$seconds);
+    }
+    return $sql . ' ELSE ' . $base . ' END';
+}
+
+/**
+ * SQL expression: the moment before which a peer of this torrent counts as dead (interval × 1.3).
+ */
+function peer_deadtime_sql(string $addedCol, int $base): string
+{
+    return '(' . TIMENOW . ' - FLOOR((' . peer_interval_sql($addedCol, $base) . ') * 1.3))';
+}
 
 /**
  * Send emails from mail queue. Returns how many were actually sent.

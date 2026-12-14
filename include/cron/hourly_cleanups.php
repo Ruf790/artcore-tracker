@@ -27,9 +27,16 @@ $CQueryCount++;
 
 
 // ======= Peer cleanup =======
-$deadtime = TIMENOW - (int)floor(max(60, (int)$announce_interval) * 1.3);
+// The deadtime depends on the torrent's age: old torrents announce every 45/60 min (OLD_TORRENT_INTERVALS in announce.php),
+// with one global 900 × 1.3 their live peers were deleted between two announces and the torrent showed dead.
+$baseInterval = max(60, (int)$announce_interval);
+$deadExpr     = peer_deadtime_sql('t.added', $baseInterval);
 
-$db->sql_query_prepared("DELETE FROM peers WHERE last_action < ?", [$deadtime]);
+$db->sql_query_prepared(
+    "DELETE p FROM peers p
+     LEFT JOIN torrents t ON t.id = p.torrent
+     WHERE p.last_action < {$deadExpr}"
+);
 $CQueryCount++;
 
 // Peers disabled users
@@ -40,7 +47,12 @@ $db->sql_query_prepared(
 );
 $CQueryCount++;
 
-$db->sql_query_prepared("UPDATE snatched SET seeder='no' WHERE seeder='yes' AND last_action < ?", [$deadtime]);
+$db->sql_query_prepared(
+    "UPDATE snatched s
+     LEFT JOIN torrents t ON t.id = s.torrentid
+     SET s.seeder = 'no'
+     WHERE s.seeder = 'yes' AND s.last_action < {$deadExpr}"
+);
 $CQueryCount++;
 
 

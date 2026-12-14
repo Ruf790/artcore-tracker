@@ -86,6 +86,9 @@ $HEURISTIC = [
 $MAX_POSSIBLE_BONUS = $HOUR_CAP * $CRON_HOURS * 2;
 
 $activeWindow = $ANNOUNCE_INTERVAL * 3;
+// For old torrents (announce every 45/60 min) the window follows their own interval, otherwise their seeders
+// fall out of it between two announces and get no bonus for that run
+$activeWindowSql = '((' . peer_interval_sql('t.added', (int)$ANNOUNCE_INTERVAL) . ') * 3)';
 
 
 // ============================================================
@@ -94,6 +97,7 @@ $activeWindow = $ANNOUNCE_INTERVAL * 3;
 
 $sql = sbc_buildMainQuery([
     'active_window'  => $activeWindow,
+    'active_window_sql' => $activeWindowSql,
     'cron_hours'     => $CRON_HOURS,
     'leech_none'     => $LEECH_NONE,
     'leech_few'      => $LEECH_FEW,
@@ -365,8 +369,8 @@ function sbc_loadCurrentBonuses(array $userIds, $db, int &$queryCount): array
 
 function sbc_buildMainQuery(array $p): string
 {
-    $f = array_map('floatval', array_diff_key($p, ['active_window' => 1]));
-    $activeWindow = (int)$p['active_window'];
+    $f = array_map('floatval', array_diff_key($p, ['active_window' => 1, 'active_window_sql' => 1]));
+    $activeWindow = $p['active_window_sql'] ?? (string)(int)$p['active_window'];   // SQL built by the cron itself, no user input
     $cronHours    = $f['cron_hours'];
 
     return "

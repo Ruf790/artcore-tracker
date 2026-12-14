@@ -30,19 +30,19 @@ const XA_FLAG_EXCESS  = 5 * 1073741824;    // 5 GiB накопленного н�
 const XA_FLAG_HITS    = 3;                 // и минимум в 3 окнах подряд/вперемешку
 const XA_SUSPECT_TTL  = 7 * 86400;         // старше — забываем (распад накопителя)
 
-// Активный пир: анонсил не позже чем deadtime (как в hourly_cleanups.php)
-$deadtime = TIMENOW - (int)floor(max(60, (int)($announce_interval ?? 900)) * 1.3);
+// Активный пир: анонсил не позже чем deadtime (как в hourly_cleanups.php — по возрасту раздачи)
+$deadExpr = peer_deadtime_sql('t.added', max(60, (int)($announce_interval ?? 900)));
 
 // ── 1. Текущий срез активных пиров (накопленные счётчики) ─────
 $current = []; // [torrentid][userid] => ['up'=>, 'down'=>]
 $q = $db->sql_query_prepared(
-    "SELECT torrent AS torrentid, userid,
-            SUM(uploaded)   AS up,
-            SUM(downloaded) AS down
-     FROM peers
-     WHERE last_action >= ?
-     GROUP BY torrent, userid",
-    [$deadtime]
+    "SELECT p.torrent AS torrentid, p.userid,
+            SUM(p.uploaded)   AS up,
+            SUM(p.downloaded) AS down
+     FROM peers p
+     LEFT JOIN torrents t ON t.id = p.torrent
+     WHERE p.last_action >= {$deadExpr}
+     GROUP BY p.torrent, p.userid"
 );
 while ($r = $db->fetch_array($q)) {
     $current[(int)$r['torrentid']][(int)$r['userid']] = [
