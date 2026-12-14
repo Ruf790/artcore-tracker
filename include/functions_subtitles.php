@@ -226,7 +226,7 @@ function render_subtitles_block($db, int $torrentid, array $torrent, ?array $cur
             $sz    = function_exists('mksize') ? mksize((int)$r['size']) : number_format((int)$r['size'] / 1024, 1) . ' KB';
 
             // Аплоадер (с учётом анонимности)
-            if (($r['anonymous'] ?? 'no') === 'yes' && !$is_mod && (int)$r['userid'] !== $uid) {
+            if (($r['anonymous'] ?? 'no') === 'yes' && !$is_mod && ($uid <= 0 || (int)$r['userid'] !== $uid)) {
                 $by = '<i class="text-muted">' . $L('anonymous', 'Anonymous') . '</i>';
             } elseif (!empty($r['username'])) {
                 $uname = function_exists('format_name')
@@ -241,7 +241,7 @@ function render_subtitles_block($db, int $torrentid, array $torrent, ?array $cur
 
             // Кнопка удаления: автор саба или стафф
             $del = '';
-            if ($is_mod || (int)$r['userid'] === $uid) {
+            if ($is_mod || ($uid > 0 && (int)$r['userid'] === $uid)) {
                 $del = '<form method="post" action="' . $BASEURL . '/subtitles.php" class="d-inline" '
                     . 'onsubmit="return confirm(\'' . $L('confirm_delete', 'Delete this subtitle?') . '\');">'
                     . '<input type="hidden" name="action" value="delete">'
@@ -300,7 +300,7 @@ function render_subtitles_block($db, int $torrentid, array $torrent, ?array $cur
                 $acts .= '<a href="' . $BASEURL . '/subtitles.php?action=add&amp;id=' . $torrentid . '&amp;req=' . $rid
                     . '" class="btn btn-sm btn-success py-0"><i class="fa-solid fa-check me-1"></i>' . $L('btn_fulfill', 'Fulfill') . '</a> ';
             }
-            if ($is_mod || (int)$rr['userid'] === $uid) {
+            if ($is_mod || ($uid > 0 && (int)$rr['userid'] === $uid)) {
                 $acts .= '<form method="post" action="' . $BASEURL . '/subtitles.php" class="d-inline" '
                     . 'onsubmit="return confirm(\'' . $L('confirm_cancel_req', 'Cancel this request?') . '\');">'
                     . '<input type="hidden" name="action" value="delrequest">'
