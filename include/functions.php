@@ -3049,7 +3049,7 @@ function gzip(bool $use = false): void
 
 function cutename(string $name, int $max = 35): string
 {
-    return htmlspecialchars_uni($max < strlen($name) ? substr($name, 0, $max) . '...' : $name);
+    return htmlspecialchars_uni(mb_strlen($name, 'UTF-8') > $max ? mb_substr($name, 0, $max, 'UTF-8') . '...' : $name);
 }
 
 
@@ -3096,19 +3096,13 @@ function is_mod(?array $user = []): bool
 
 function highlight(string $search, string $subject, string $hlstart = '<b><font color=\'#f7071d\'>', string $hlend = '</font></b>'): string
 {
-    $srchlen = strlen($search);
-    if ($srchlen == 0) {
+    if ($search === '') {
         return $subject;
     }
-
-    $find = $subject;
-    while ($find = stristr($find, $search)) {
-        $srchtxt = substr($find, 0, $srchlen);
-        $find = substr($find, $srchlen);
-        $subject = str_replace($srchtxt, $hlstart . $srchtxt . $hlend, $subject);
-    }
-
-    return $subject;
+    // Один проход, без учёта регистра и для кириллицы (/u); HTML-сущности (&amp; и т.п.) пропускаются
+    $re  = '/&(?:[a-z]+|#\d+|#x[0-9a-f]+);(*SKIP)(*FAIL)|' . preg_quote($search, '/') . '/iu';
+    $out = preg_replace($re, $hlstart . '$0' . $hlend, $subject);
+    return $out ?? $subject;
 }
 
 

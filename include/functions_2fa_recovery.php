@@ -7,7 +7,7 @@ declare(strict_types=1);
  * The codes are shown to the user ONCE; the database keeps only password_hash() of each code
  * (bcrypt), so a leaked table does not give working codes. A code is spent on use (used_at).
  *
- * Table: sql/2fa_recovery.sql
+ * Table: `2fa_recovery` (created by install.php)
  */
 
 const RECOVERY_CODES_COUNT = 16;
@@ -32,7 +32,7 @@ function recovery_generate(int $uid): array
 {
     global $db;
 
-    $db->sql_query_prepared("DELETE FROM user_2fa_recovery WHERE uid = ?", [$uid]);
+    $db->sql_query_prepared("DELETE FROM `2fa_recovery` WHERE uid = ?", [$uid]);
 
     // Список, а не массив с кодом в ключе: код из одних цифр стал бы int-ключом
     $raws = [];
@@ -46,7 +46,7 @@ function recovery_generate(int $uid): array
     $codes = [];
     foreach ($raws as $raw) {
         $db->sql_query_prepared(
-            "INSERT INTO user_2fa_recovery (`uid`,`code_hash`,`created_at`) VALUES (?,?,?)",
+            "INSERT INTO `2fa_recovery` (`uid`,`code_hash`,`created_at`) VALUES (?,?,?)",
             [$uid, password_hash($raw, PASSWORD_DEFAULT), TIMENOW]
         );
         $codes[] = substr($raw, 0, 5) . '-' . substr($raw, 5);
@@ -59,7 +59,7 @@ function recovery_generate(int $uid): array
 function recovery_count_left(int $uid): int
 {
     global $db;
-    $q = $db->sql_query_prepared("SELECT COUNT(*) AS cnt FROM user_2fa_recovery WHERE uid = ? AND used_at IS NULL", [$uid]);
+    $q = $db->sql_query_prepared("SELECT COUNT(*) AS cnt FROM `2fa_recovery` WHERE uid = ? AND used_at IS NULL", [$uid]);
     return $q ? (int)$db->fetch_field($q, 'cnt') : 0;
 }
 
@@ -76,16 +76,16 @@ function recovery_use(int $uid, string $input): bool
         return false;
     }
 
-    $q = $db->sql_query_prepared("SELECT id, code_hash FROM user_2fa_recovery WHERE uid = ? AND used_at IS NULL", [$uid]);
+    $q = $db->sql_query_prepared("SELECT id, code_hash FROM `2fa_recovery` WHERE uid = ? AND used_at IS NULL", [$uid]);
     while ($q && ($row = $db->fetch_array($q))) {
         if (password_verify($code, (string)$row['code_hash'])) {
             // Помечаем код использованным и перечитываем строку: так не зависим от того,
             // отдаёт ли обёртка БД affected_rows для подготовленных запросов
             $db->sql_query_prepared(
-                "UPDATE user_2fa_recovery SET used_at = ? WHERE id = ? AND used_at IS NULL",
+                "UPDATE `2fa_recovery` SET used_at = ? WHERE id = ? AND used_at IS NULL",
                 [TIMENOW, (int)$row['id']]
             );
-            $chk = $db->sql_query_prepared("SELECT used_at FROM user_2fa_recovery WHERE id = ?", [(int)$row['id']]);
+            $chk = $db->sql_query_prepared("SELECT used_at FROM `2fa_recovery` WHERE id = ?", [(int)$row['id']]);
             $now = $chk ? $db->fetch_array($chk) : null;
             return $now !== null && (int)($now['used_at'] ?? 0) === (int)TIMENOW;
         }
@@ -97,5 +97,5 @@ function recovery_use(int $uid, string $input): bool
 function recovery_delete_all(int $uid): void
 {
     global $db;
-    $db->sql_query_prepared("DELETE FROM user_2fa_recovery WHERE uid = ?", [$uid]);
+    $db->sql_query_prepared("DELETE FROM `2fa_recovery` WHERE uid = ?", [$uid]);
 }

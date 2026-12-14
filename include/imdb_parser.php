@@ -2,7 +2,8 @@
 declare(strict_types=1);
 
 // ── Извлечение IMDb ID ────────────────────────────────────────────────────────
-if (!preg_match('#https?://www\.imdb\.com/title/(tt\d+)/#i', $t_link, $_id_)) {
+// Принимаем и imdb.com без www, мобильную m.imdb.com и ссылку без завершающего слэша
+if (!preg_match('#^https?://(?:www\.|m\.)?imdb\.com/title/(tt\d+)#i', $t_link, $_id_)) {
     exit('Invalid IMDb URL');
 }
 $imdbId = $_id_[1];
@@ -56,12 +57,13 @@ function section(string $title, string ...$blocks): string
 }
 }
 
-/** Одна info-строка */
+/** Одна info-строка. Значение экранируется: имена, компании, ключевые слова приходят из TMDB,
+ *  а их редактирует кто угодно. $raw = true — только для HTML, собранного здесь же из экранированных частей. */
 if (!function_exists('info_row')) {
-function info_row(string $icon, string $label, string $value): string
+function info_row(string $icon, string $label, string $value, bool $raw = false): string
 {
     if ($value === '') return '';
-    return "<div><i class='fa {$icon}'></i> <strong>{$label}:</strong> {$value}</div>";
+    return "<div><i class='fa {$icon}'></i> <strong>{$label}:</strong> " . ($raw ? $value : h($value)) . "</div>";
 }
 }
 
@@ -80,6 +82,7 @@ function parse_runtime(string $raw): ?int
 }
 
 // ── Основная логика ───────────────────────────────────────────────────────────
+$imdb_error = null;   // текст ошибки, если данные получить не удалось (его проверяет ajax_imdb.php)
 try {
     $data = (new IMDB($t_link))->parse();
 
@@ -98,7 +101,7 @@ try {
     $Tags       = implode_field($data, 'tags');
     $Official   = str_field($data, 'official_site');
     $FilmLoc    = str_field($data, 'filming_locations');
-    $AlsoKnown  = !empty($data['also_known_as']) ? implode('<br>', $data['also_known_as']) : '';
+    $AlsoKnown  = !empty($data['also_known_as']) ? implode('<br>', array_map('h', array_map('strval', $data['also_known_as']))) : '';
 
     $imdbRating = str_field($data, 'rating');
     $imdbVotes  = str_field($data, 'rating_count');
@@ -131,11 +134,11 @@ try {
     if (isset($data['awards']) && is_array($data['awards'])) {
         $wins = $data['awards']['total_wins'] ?? 0;
         $noms = $data['awards']['total_nominations'] ?? 0;
-        $Awards = "Won {$wins} awards &amp; {$noms} nominations";
+        $Awards = "Won " . (int)$wins . " awards & " . (int)$noms . " nominations";   // экранируется при выводе (h)
         if (!empty($data['awards']['oscars'])) {
             $ow = $data['awards']['oscars']['wins'] ?? 0;
             $on = $data['awards']['oscars']['nominations'] ?? 0;
-            $Awards .= "<br>Oscars: {$ow} wins, {$on} nominations";
+            $Awards .= "\nOscars: " . (int)$ow . " wins, " . (int)$on . " nominations";
         }
     } else {
         $Awards = str_field($data, 'awards');
@@ -173,13 +176,13 @@ try {
     // ── HTML ──────────────────────────────────────────────────────────────────
     $ratingHtml = when($imdbRating,
         "<div><i class='fa fa-star' style='color:#f5c518'></i> <strong>IMDb Rating:</strong>
-         <span class='badge-extra'>{$imdbRating}/10"
+         <span class='badge-extra'>" . h($imdbRating) . "/10"
          . when($imdbVotes, ' (' . number_format((int)$imdbVotes) . ' votes)') .
         "</span></div>"
     );
 
     $runtimeHtml = when($RuntimeRaw,
-        "<div><i class='fa fa-clock-o'></i> <strong>Runtime:</strong> {$RuntimeRaw}"
+        "<div><i class='fa fa-clock-o'></i> <strong>Runtime:</strong> " . h($RuntimeRaw)
         . ($RuntimeMin !== null ? " ({$RuntimeMin} min)" : '') .
         "</div>"
     );
@@ -202,8 +205,8 @@ try {
         <a href='" . h($IMDBUrl) . "' target='_blank' title='" . h($Title) . "'>
             <img src='" . h($ss) . "' class='rounded' alt='" . h($Title) . "' width='200'>
         </a>
-        " . when($PhotosCnt, "<div class='text-center small'>Photos: {$PhotosCnt}</div>") . "
-        " . when($VideosCnt, "<div class='text-center small'>Videos: {$VideosCnt}</div>") . "
+        " . when($PhotosCnt, "<div class='text-center small'>Photos: " . (int)$PhotosCnt . "</div>") . "
+        " . when($VideosCnt, "<div class='text-center small'>Videos: " . (int)$VideosCnt . "</div>") . "
     </div>
 
     <h3 class='movie-title'>
@@ -233,7 +236,7 @@ try {
                 info_row('fa-user',   'Director(s)', $Director),
                 info_row('fa-pencil', 'Writer(s)',   $Writer),
                 info_row('fa-users',  'Main Cast',   $Actors),
-                when($FullCast, "<div><i class='fa fa-users'></i> <strong>Full Cast:</strong><br>{$FullCast}</div>")
+                when($FullCast, "<div><i class='fa fa-users'></i> <strong>Full Cast:</strong><br>{$FullCast}</div>")   // $FullCast уже собран из h()
             ) . "
 
             " . section('Awards &amp; Recognition',
@@ -247,7 +250,7 @@ try {
                 info_row('fa-ticket',     'Worldwide Gross', $BoxOffice)
             ) . "
 
-            " . info_row('fa-globe',        'Official Site', $Official ? "<a href='" . h($Official) . "' target='_blank'>" . h($Official) . "</a>" : '') . "
+            " . info_row('fa-globe',        'Official Site', $Official ? "<a href='" . h($Official) . "' target='_blank' rel='noopener nofollow'>" . h($Official) . "</a>" : '', true) . "
             " . when($TrailerUrl, "<div><i class='fa fa-youtube-play'></i> <strong>Trailer:</strong> <a href='" . h($TrailerUrl) . "' target='_blank'>Watch on IMDb</a></div>") . "
 
             " . section('Technical Specifications',
@@ -261,7 +264,8 @@ try {
     <div class='clearfix'></div>
 </div>";
 
-} catch (Exception $e) {
+} catch (Throwable $e) {
+    $imdb_error = $e->getMessage();
     $t_link = "<div class='alert alert-danger'>Error fetching IMDb data: " . h($e->getMessage()) . "</div>";
     error_log('IMDb Parser Error: ' . $e->getMessage());
 }

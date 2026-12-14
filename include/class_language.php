@@ -190,6 +190,8 @@ class trackerlanguage
 	
 	public $detect_cheaters;
 	
+	public $subtitles;
+	
 	
 	
 	

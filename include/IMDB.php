@@ -16,7 +16,7 @@ class IMDB {
     private const TMDB_IMG     = 'https://image.tmdb.org/t/p/w500';
 
     public function __construct(string $imdbIdOrUrl) {
-        if (preg_match('#https?://www\.imdb\.com/title/(tt\d+)/#i', $imdbIdOrUrl, $matches)) {
+        if (preg_match('#^https?://(?:www\.|m\.)?imdb\.com/title/(tt\d+)#i', $imdbIdOrUrl, $matches)) {
             $this->imdbId = $matches[1];
         } elseif (preg_match('/^tt\d+$/', $imdbIdOrUrl)) {
             $this->imdbId = $imdbIdOrUrl;
@@ -32,7 +32,7 @@ class IMDB {
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_SSL_VERIFYPEER => true,   // было false: подменённый ответ TMDB попадал прямо в карточку раздачи
             CURLOPT_TIMEOUT        => 15,
             CURLOPT_HTTPHEADER     => ['Accept: application/json'],
         ]);
@@ -255,4 +255,4 @@ class IMDB {
 
         return $this->data;
     }
-}
+}

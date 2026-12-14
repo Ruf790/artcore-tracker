@@ -68,6 +68,9 @@ function deletetorrent(int $id, bool $permission = false): void
 	
 	update_users_comment_count_before_delete($id, $torrent_name);
 
+    // Subtitles of the torrent: files on disk + rows; open subtitle requests get their bounty back
+    delete_torrent_subs($id, $torrent_name);
+
     // Upload bonus back from the uploader (reverse of kps() in upload.php)
     if ($nameRow && $owner_id > 0 && !empty($kpsupload)) {
         $by = (int)($CURUSER['id'] ?? 0) === $owner_id ? '' : ' by moderator ' . ($CURUSER['username'] ?? 'System');
@@ -79,6 +82,74 @@ function deletetorrent(int $id, bool $permission = false): void
     // Delete associated data from database
     delete_torrent_database_records($id);
     
+}
+
+/**
+ * Delete the torrent's subtitles (files + subs rows) and its subtitle requests.
+ * Open requests hold the requester's bounty in escrow (subs_bonus_take() in subtitles.php):
+ * it is returned the same way as on "delrequest" before the rows go.
+ */
+function delete_torrent_subs(int $id, string $torrent_name = ''): void
+{
+    global $db;
+
+    // Same helpers as subtitles.php: subs_dir(), subs_bonus_add() (seedbonus column)
+    if (!function_exists('subs_dir')) {
+        require_once INC_PATH . '/functions_subtitles.php';
+    }
+    if (!function_exists('bonus_log') && is_file(INC_PATH . '/functions_bonuslog.php')) {
+        require_once INC_PATH . '/functions_bonuslog.php';
+    }
+
+    // 1. Bounty of open requests back to whoever asked (mirror of subtitles.php?action=delrequest)
+    $res = $db->sql_query_prepared(
+        "SELECT id, userid, bounty FROM subs_requests WHERE torrentid = ? AND status = 'open' AND bounty > 0",
+        [$id]
+    );
+    $refunds = [];
+    while ($res && ($row = $db->fetch_array($res))) {
+        $refunds[] = $row;
+    }
+    foreach ($refunds as $row) {
+        $rid    = (int)$row['id'];
+        $uid    = (int)$row['userid'];
+        $bounty = (float)$row['bounty'];
+        if ($uid <= 0 || $bounty <= 0) {
+            continue;
+        }
+        // Close it first: only the call that flips 'open' pays out (no double refund on a race)
+        $db->sql_query_prepared("UPDATE subs_requests SET status = 'closed' WHERE id = ? AND status = 'open'", [$rid]);
+        if ($db->affected_rows() <= 0) {
+            continue;
+        }
+        subs_bonus_add($db, $uid, $bounty);
+        if (function_exists('bonus_log')) {
+            bonus_log($uid, $bounty, 'request',
+                'Bounty refund: request #' . $rid . ', torrent deleted'
+                . ($torrent_name !== '' ? ' (' . mb_strimwidth($torrent_name, 0, 100, '…') . ')' : ''),
+                $rid);
+        }
+    }
+
+    // 2. Subtitle files on disk (same check as subtitles.php?action=delete)
+    $base = realpath(subs_dir());
+    if ($base !== false) {
+        $res = $db->sql_query_prepared("SELECT filename FROM subs WHERE torrentid = ?", [$id]);
+        while ($res && ($row = $db->fetch_array($res))) {
+            $name = basename((string)($row['filename'] ?? ''));
+            if ($name === '' || $name === '.htaccess') {
+                continue;
+            }
+            $real = realpath($base . DIRECTORY_SEPARATOR . $name);
+            if ($real !== false && str_starts_with($real, $base . DIRECTORY_SEPARATOR) && is_file($real)) {
+                @unlink($real);
+            }
+        }
+    }
+
+    // 3. Rows: the subtitles and every request of this torrent (open, filled, closed)
+    $db->sql_query_prepared("DELETE FROM subs WHERE torrentid = ?", [$id]);
+    $db->sql_query_prepared("DELETE FROM subs_requests WHERE torrentid = ?", [$id]);
 }
 
 /**

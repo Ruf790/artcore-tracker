@@ -1,4 +1,4 @@
-<?
+<?php
 
 
 if (!defined("IN_TRACKER")) 
@@ -23,7 +23,7 @@ function ts_category_list($selectname = "type", $selected = 0, $extra = "", $sty
 		{
             
 			
-                $subcategoriesss[$scquery["pid"]] = (isset($subcategoriesss[$scquery["pid"]]) ? $subcategoriesss[$scquery["pid"]] : "") . "<option value=\"" . $scquery["id"] . "\"" . ($scquery["id"] == $selected ? " selected=\"selected\"" : "") . ">&nbsp;&nbsp;|-- " . $scquery["name"] . "</option>";
+                $subcategoriesss[$scquery["pid"]] = (isset($subcategoriesss[$scquery["pid"]]) ? $subcategoriesss[$scquery["pid"]] : "") . "<option value=\"" . $scquery["id"] . "\"" . ($scquery["id"] == $selected ? " selected=\"selected\"" : "") . ">&nbsp;&nbsp;|-- " . htmlspecialchars_uni((string)$scquery["name"]) . "</option>";
            
         }
     }
@@ -31,7 +31,7 @@ function ts_category_list($selectname = "type", $selected = 0, $extra = "", $sty
 	
 	
 	<label>
-	<select class="form-select form-select-sm border pe-5 w-auto" id="'.$style.'" name="'.$selectname.'">
+	<select class="form-select form-select-sm border pe-5 w-auto" id="'.htmlspecialchars_uni((string)$style).'" name="'.htmlspecialchars_uni((string)$selectname).'">
 	
 	
 	
@@ -43,7 +43,7 @@ function ts_category_list($selectname = "type", $selected = 0, $extra = "", $sty
             
                 $showcategories .= "
 				
-				<option value=\"" . $mcquery["id"] . "\"" . ($mcquery["id"] == $selected ? " selected=\"selected\"" : "") . ">" . $mcquery["name"] . "</option>
+				<option value=\"" . $mcquery["id"] . "\"" . ($mcquery["id"] == $selected ? " selected=\"selected\"" : "") . ">" . htmlspecialchars_uni((string)$mcquery["name"]) . "</option>
 				
 				" . (isset($subcategoriesss[$mcquery["id"]]) ? $subcategoriesss[$mcquery["id"]] : "") . "";
           
