@@ -146,4 +146,4 @@ function send_mail_queue(int $count = 10): int
     }
 
     return $sent;
-}
+}

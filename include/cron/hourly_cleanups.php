@@ -202,4 +202,4 @@ if (!empty($torrents_data)) {
 }
 
 // ======= Memory cleanup =======
-unset($torrents_data, $fields, $time_limits, $torrent_ids, $changed_ids, $field_changes);
+unset($torrents_data, $fields, $time_limits, $torrent_ids, $changed_ids, $field_changes);
