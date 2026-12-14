@@ -117,7 +117,8 @@ INSERT IGNORE INTO `cron` (`cronid`, `nextrun`, `minutes`, `filename`, `descript
 (38, 0, 300, 'exam_checkout.php', 'Exams and tasks: counts results of finished attempts (reward, penalty, account disabling).', 1, 1),
 (39, 0, 900, 'exam_assign.php', 'Exams: gives auto-assign exams to users that match their filters.', 1, 1),
 (41, 0, 3600, 'claim_settle.php', 'Claims: monthly settlement (bonus for reached torrents, removes unreached).', 1, 1),
-(42, 0, 86400, 'chatnotifycleanup.php', 'Cleans up chat (deleted messages, expired bans, presence) and old notifications.', 1, 1);
+(42, 0, 86400, 'chatnotifycleanup.php', 'Cleans up chat (deleted messages, expired bans, presence) and old notifications.', 1, 1),
+(43, 0, 900, 'xfer_audit.php', 'Cross-checks peer upload against swarm downloads (anti ratio-farm).', 1, 1);
 
 -- smilies
 INSERT IGNORE INTO `smilies` (`sid`, `stitle`, `stext`, `spath`, `sorder`) VALUES
