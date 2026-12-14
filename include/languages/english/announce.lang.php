@@ -28,5 +28,7 @@ $l['tu_passkey']		=	 'Invalid passkey. Download the .torrent file from the site 
 $l['tu_disabled']		=	 'Your account is disabled (banned). Check your messages on the site.';
 $l['tu_group']		=	 'Your account has an invalid user group. Contact the staff.';
 $l['tu_torrent']		=	 'Torrent not registered on this tracker (deleted or re-uploaded).';
+$l['maxleech']		=	 'You are already downloading this torrent from another client.';
+$l['maxseedip']		=	 'You cannot seed this torrent from more than one client on the same IP.';
 
 ?>

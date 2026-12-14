@@ -10,6 +10,8 @@ $language['mass_reseed'] = array (
 	'pane_form'         => 'Request reseed',
 	'pane_form_sub'     => 'Send a private message asking people to seed again',
 	'btn_back'          => 'Back to list',
+	
+	'lbl_no_recipients' => 'There is no one to send the request to',
 
 	// ── KPI tiles ──
 	'kpi_dead'          => 'Dead torrents',

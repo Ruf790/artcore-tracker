@@ -67,6 +67,9 @@ $language['cheat_attempts'] = array (
 	'reason_fake_completed_no_data'       => '🎭 Fake Complete (No Data)',
 	'reason_multi_ip_same_peer_id'        => '🌐 Multiple IPs',
 	'reason_too_many_torrents_single_ip'  => '🌊 IP Flood',
+	'reason_counter_reset'                => '🔄 Counter Reset',
+	'reason_upload_rate_exceeded'         => '🚀 Upload Too Fast',
+	'reason_unverified_upload'            => '🔍 Unverified Upload',
 
 	// ── Detail descriptions (output as-is) ────────────────
 	'detail_announce_spam'                => 'Announced again after only {1} seconds (minimum: 30s)',
@@ -80,6 +83,9 @@ $language['cheat_attempts'] = array (
 	'detail_extreme_ratio'                => 'Suspiciously high ratio: {1}:1',
 	'detail_instant_stop_after_complete'  => 'Stopped seeding {1} seconds after completing download',
 	'detail_banned_cheat_client'          => 'Using a known ratio-cheating client',
+	'detail_counter_reset'                => 'Client upload counter dropped ({1} → {2}) — possible ratio farming',
+	'detail_upload_rate_exceeded'         => 'Claimed {1} uploaded in {2}s — above physical limit',
+	'detail_unverified_upload'            => '{1} GiB of upload not confirmed by swarm downloads ({2} windows)',
 	'unit_mb'                             => 'MB',
 
 	// ── JS strings ────────────────────────────────────────
