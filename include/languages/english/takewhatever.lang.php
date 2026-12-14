@@ -42,6 +42,8 @@ Thank you in advance!
 'reseed_bad_request' => "Invalid request. Open the torrent page and press the button again.",
 'reseed_has_seeders' => "This torrent already has seeders.",
 
+'reseed_never_snatched' => 'No one has downloaded this torrent yet — there’s no one to invite to the download.',
+
 
 
 

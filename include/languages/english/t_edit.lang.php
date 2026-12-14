@@ -8,6 +8,9 @@
 $language['t_edit'] = array 
 (
     // --- PHP / шаблон ---
+	'magnet_v2_no_piece_layers' => '⚠ v2/hybrid: в .torrent нет piece layers (по magnet их не получить) — для v2-клиентов файл неполный.',
+	
+	
     'could_not_create_the_editor_temporary' => 'Could not create the editor temporary folder.',
     'invalid_editor_identifier' => 'Invalid editor identifier.',
     'could_not_save_the_editor_temporary' => 'Could not save the editor temporary state.',
