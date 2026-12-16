@@ -448,6 +448,8 @@ $language['upload'] = [
 
 
 
+'err_torrent_v2_only' => 'This is a BitTorrent v2-only file. Please create a v1 or hybrid (v1+v2) torrent.',
+'err_image_file_bad'  => 'Image {1}: the file was not uploaded or is not a valid JPG, PNG, GIF or WebP image.',
 
 
 	

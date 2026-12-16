@@ -173,5 +173,15 @@ $language['viewsnatches'] = array(
     'js_vs_act_mark'        => 'Mark as seeding',
     'js_vs_confirm_for'     => 'Confirm the action for {1} selected users?',
     'js_vs_confirm'         => 'Confirm',
+	
+	
+    // ── User details window ──
+    'detail_left'           => 'Left',
+    'detail_client'         => 'Client',
+    'detail_ip'             => 'IP address',
+    'js_vs_details_error'   => 'Could not load the details. Please reload the page and try again.',
+
+	
+	
 
 );
