@@ -9,7 +9,7 @@ if (!defined('IN_ADMIN_PANEL'))
 
 $lang->load('manage_avatars');
 
-define('M_AVATARS', 'v.3.2');
+define('M_AVATARS', 'v.3.3');
 define('AVATARS_PER_PAGE', 24);
 
 require_once INC_PATH . '/functions_multipage.php';
@@ -204,7 +204,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action_type'] ?? '') === '
         'unlink_failed'  => $unlink_failed,
     ];
 
-    admin_redirect($_this_script_ . '&page=' . $page);
+    admin_redirect($_this_script_ . (($_GET['view'] ?? '') === 'orphan' ? '&view=orphan' : '') . '&page=' . $page);
     exit;
 }
 
@@ -220,8 +220,8 @@ if (!empty($_SESSION['ma_result']) && is_array($_SESSION['ma_result'])) {
 // Load avatar files + global stats
 // ---------------------------------------------------------------------------
 $_avatars      = [];
+$_orphans      = [];
 $total_bytes   = 0;
-$orphans_total = 0;
 
 if (is_dir($_adir) && ($handle = opendir($_adir))) {
     while (false !== ($file = readdir($handle))) {
@@ -234,10 +234,25 @@ if (is_dir($_adir) && ($handle = opendir($_adir))) {
         $_avatars[]   = $file;
         $total_bytes += (int)@filesize($_adir . $file);
         if (empty($owners[avatar_key($file)])) {
-            $orphans_total++;
+            $_orphans[] = $file;
         }
     }
     closedir($handle);
+}
+
+$files_total   = count($_avatars);
+$orphans_total = count($_orphans);
+
+// &view=orphan: list only files without an owner, across all pages
+// (falls back to the full list when there are none left)
+$orphan_view = ($_GET['view'] ?? '') === 'orphan' && $orphans_total > 0;
+$url_all     = $_this_script_;
+$url_orphans = $_this_script_ . '&view=orphan';
+$url_list    = $orphan_view ? $url_orphans : $url_all;
+$autoselect  = $orphan_view && !empty($_GET['select']);
+
+if ($orphan_view) {
+    $_avatars = $_orphans;
 }
 
 natcasesort($_avatars);
@@ -343,7 +358,7 @@ echo '<link rel="stylesheet" href="' . $e($BASEURL) . '/admin/templates/manage_a
             <div class="ma-kpi">
                 <div class="ma-kpi-icon ma-tone-primary"><i class="fa-solid fa-images"></i></div>
                 <div>
-                    <div class="ma-kpi-value"><?= number_format($total) ?></div>
+                    <div class="ma-kpi-value"><?= number_format($files_total) ?></div>
                     <div class="ma-kpi-label"><?= $e($lang->manage_avatars['kpi_files']) ?></div>
                 </div>
             </div>
@@ -411,7 +426,8 @@ echo '<link rel="stylesheet" href="' . $e($BASEURL) . '/admin/templates/manage_a
     </div>
     <?php endif; ?>
 
-    <form method="post" action="<?= $e($_this_script_ . '&page=' . $page) ?>" id="avatarForm">
+    <form method="post" action="<?= $e($url_list . '&page=' . $page) ?>" id="avatarForm"
+          data-orphans-url="<?= $e($url_orphans . '&select=1') ?>"<?= $autoselect ? ' data-autoselect="1"' : '' ?>>
         <input type="hidden" name="my_post_key" value="<?= $e($mybb->post_code) ?>">
         <input type="hidden" name="action_type" value="delete">
 
@@ -423,6 +439,14 @@ echo '<link rel="stylesheet" href="' . $e($BASEURL) . '/admin/templates/manage_a
                 <i class="fa-solid fa-check-double"></i> <?= $e($lang->manage_avatars['lbl_select_all']) ?>
             </label>
             <div class="ma-filters" role="group" aria-label="<?= $e($lang->manage_avatars['aria_filters']) ?>">
+                <?php if ($orphan_view): ?>
+                <a href="<?= $e($url_all) ?>" class="ma-filter">
+                    <i class="fa-solid fa-border-all"></i><?= $e($lang->manage_avatars['opt_all']) ?> <span class="ma-count"><?= $files_total ?></span>
+                </a>
+                <span class="ma-filter active" aria-current="true">
+                    <i class="fa-solid fa-user-slash"></i><?= $e($lang->manage_avatars['opt_orphan']) ?> <span class="ma-count"><?= $orphans_total ?></span>
+                </span>
+                <?php else: ?>
                 <button type="button" class="ma-filter active" data-filter="all">
                     <i class="fa-solid fa-border-all"></i><?= $e($lang->manage_avatars['opt_all']) ?> <span class="ma-count"><?= $counts['all'] ?></span>
                 </button>
@@ -435,6 +459,7 @@ echo '<link rel="stylesheet" href="' . $e($BASEURL) . '/admin/templates/manage_a
                 <button type="button" class="ma-filter" data-filter="flagged">
                     <i class="fa-solid fa-shield-virus"></i><?= $e($lang->manage_avatars['opt_flagged']) ?> <span class="ma-count"><?= $counts['flagged'] ?></span>
                 </button>
+                <?php endif; ?>
             </div>
         </div>
 
@@ -532,8 +557,8 @@ echo '<link rel="stylesheet" href="' . $e($BASEURL) . '/admin/templates/manage_a
                 <i class="fa-solid fa-list-check me-2"></i><?= ags_fmt($e($lang->manage_avatars['lbl_selected']), '<span id="selectedCount">0</span>') ?>
             </div>
             <div class="d-flex flex-wrap gap-2">
-                <button type="button" class="btn btn-outline-warning rounded-pill px-3" id="selectOrphans" <?= $counts['orphan'] ? '' : 'disabled' ?>>
-                    <i class="fa-solid fa-user-slash me-2"></i><?= $e($lang->manage_avatars['btn_select_orphans']) ?>
+                <button type="button" class="btn btn-outline-warning rounded-pill px-3" id="selectOrphans" <?= $orphans_total ? '' : 'disabled' ?>>
+                    <i class="fa-solid fa-user-slash me-2"></i><?= $e($lang->manage_avatars['btn_select_orphans']) ?> (<?= $orphans_total ?>)
                 </button>
                 <button type="button" class="btn btn-outline-secondary rounded-pill px-3" id="clearSelection" disabled>
                     <i class="fa-solid fa-xmark me-2"></i><?= $e($lang->manage_avatars['btn_clear']) ?>
@@ -555,7 +580,7 @@ echo '<link rel="stylesheet" href="' . $e($BASEURL) . '/admin/templates/manage_a
 
     <?php if ($pages > 1): ?>
     <div class="ma-pagination">
-        <?= multipage($total, $per_page, $page, $_this_script_) ?>
+        <?= multipage($total, $per_page, $page, $url_list) ?>
     </div>
     <?php endif; ?>
 </div>

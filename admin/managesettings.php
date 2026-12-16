@@ -5,7 +5,7 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
-define('B_VERSION', '6.7.0');
+define('B_VERSION', '6.7.1');
 
 // This page's own file name: redirects and form actions use it, so the file can be renamed freely
 define('AGS_SELF', basename(__FILE__));
@@ -311,8 +311,8 @@ function rebuild_announce_settings(): bool {
     while ($q && ($r = $db->fetch_array($q))) $settings[$r['name']] = $r['value'];
 
     $keys = ['nc','announce_wait','announce_interval',
-             'max_rate','bannedclientdetect','allowed_clients',
-             'checkconnectable','checkip','mysql_host','mysql_user','mysql_pass','mysql_db'];
+             'checkconnectable','checkip','mysql_host','mysql_user','mysql_pass','mysql_db',
+             'max_peers_per_user','max_leech_per_user'];
 
     // var_export(), not addslashes(): inside '…' addslashes turns " into \" literally,
     // so a password with a double quote was written wrong and announce lost the DB
@@ -323,11 +323,8 @@ function rebuild_announce_settings(): bool {
     }
     foreach ([
         'BASEURL'             => $settings['BASEURL'] ?? '',
-        'SITENAME'            => $settings['SITENAME'] ?? '',
         'privatetrackerpatch' => $settings['privatetrackerpatch'] ?? 'no',
         'gzipcompress'        => $settings['gzipcompress'] ?? 'no',
-        'charset'             => $settings['charset'] ?? 'UTF-8',
-        'aggressivecheckip'   => $settings['aggressivecheckip'] ?? 'no',
         'snatchmod'           => $settings['snatchmod'] ?? 'yes',
         'bdayreward'          => $settings['bdayreward'] ?? 'yes',
         'bdayrewardtype'      => $settings['bdayrewardtype'] ?? 'freeleech',
@@ -336,6 +333,24 @@ function rebuild_announce_settings(): bool {
     }
     $c .= "?>";
     return ags_write_file(INC_PATH . '/config_announce.php', $c);
+}
+
+/**
+ * Announce берёт часть настроек с других вкладок (BASEURL, privatetrackerpatch, gzipcompress,
+ * snatchmod, bdayreward, bdayrewardtype) - после их сохранения обновляем и его файл.
+ * Без mysql_host в базе не трогаем: иначе announce остался бы без подключения к БД.
+ */
+function sync_announce_settings(array $saved): void {
+    $shared = ['BASEURL', 'privatetrackerpatch', 'gzipcompress', 'snatchmod', 'bdayreward', 'bdayrewardtype'];
+    if (!array_intersect($shared, array_keys($saved))) {
+        return;
+    }
+    if ((get_settings_values(['mysql_host'])['mysql_host'] ?? '') === '') {
+        return;
+    }
+    if (!rebuild_announce_settings()) {
+        write_log('[ERROR] config_announce.php could not be written');
+    }
 }
 
 /**
@@ -537,7 +552,9 @@ match(true) {
         $keys = ['bonus','kpsseed','kpsupload','kpscomment','kpsthanks','kpsrate','kpspoll',
                  'kpsmaxpoint','kpsinvite','kpstitle','kpsvip','kpsgift','kpswarning','kpsratiofix',
                  'bdayreward','bdayrewardtype'];
-        save_and_log(array_intersect_key($_POST['configoption'] ?? [], array_flip($keys)), get_settings_values($keys));
+        $data = array_intersect_key($_POST['configoption'] ?? [], array_flip($keys));
+        save_and_log($data, get_settings_values($keys));
+        sync_announce_settings($data);
         flash_message($lang->managesettings['flash_kps_saved'], "success");
         admin_redirect(AGS_SELF . "#kps-settings");
     })(),
@@ -653,9 +670,21 @@ match(true) {
     isset($_POST['save_announce']) => (function(): void {
         global $lang;
         $keys = ['nc','announce_wait','announce_interval',
-                 'max_rate','bannedclientdetect','allowed_clients',
-                 'checkconnectable','checkip','mysql_host','mysql_user','mysql_pass','mysql_db'];
+                 'checkconnectable','checkip','mysql_host','mysql_user','mysql_pass','mysql_db',
+                 'max_peers_per_user','max_leech_per_user'];
         $data = array_intersect_key($_POST['configoption'] ?? [], array_flip($keys));
+
+        // Clients of one user on one torrent (announce.php): whole numbers, at least 1
+        foreach (['max_peers_per_user' => [1, 50], 'max_leech_per_user' => [1, 50]] as $k => [$min, $max]) {
+            if (array_key_exists($k, $data)) {
+                $data[$k] = (string)max($min, min($max, (int)$data[$k]));
+            }
+        }
+        // Leechers are part of all clients: the leech limit can't be higher than the total one
+        if (isset($data['max_peers_per_user'], $data['max_leech_per_user'])
+            && (int)$data['max_leech_per_user'] > (int)$data['max_peers_per_user']) {
+            $data['max_leech_per_user'] = $data['max_peers_per_user'];
+        }
 
         // Пустое поле пароля = "оставить текущий" (раньше затирало пароль announce-БД)
         if (($data['mysql_pass'] ?? null) === '') {
@@ -841,6 +870,7 @@ match(true) {
             }
             $db->commit(hide_errors: true);
             rebuild_settings();
+            sync_announce_settings($opts);
             flash_message($lang->managesettings['flash_settings_saved'], "success");
         } catch (\Throwable $e) {
             $db->rollback(hide_errors: true);
@@ -857,10 +887,22 @@ ob_end_flush();
 
 // ── Load caches ────────────────────────────────────────────────────────────────
 foreach (['nc','announce_wait','announce_interval',
-          'max_rate','bannedclientdetect','allowed_clients',
-          'checkconnectable','checkip','mysql_host','mysql_user','mysql_pass','mysql_db'] as $k) {
+          'checkconnectable','checkip','mysql_host','mysql_user','mysql_pass','mysql_db',
+          'max_peers_per_user','max_leech_per_user'] as $k) {
     $$k = $settings[$k] ?? '';
 }
+// Client checks: the only switch is the mode on the allagents page (settings.client_rules)
+$clientRulesCfg  = json_decode((string)($settings['client_rules'] ?? ''), true);
+$clientRulesMode = is_array($clientRulesCfg) ? (string)($clientRulesCfg['mode'] ?? 'off') : 'off';
+$clientRulesMode = in_array($clientRulesMode, ['off', 'blacklist', 'whitelist'], true) ? $clientRulesMode : 'off';
+$clientRulesBans = 0;
+foreach ((is_array($clientRulesCfg) ? (array)($clientRulesCfg['rules'] ?? []) : []) as $r) {
+    if (is_array($r) && (empty($r['allow']) || trim((string)($r['min'] ?? '')) !== '')) $clientRulesBans++;
+}
+
+// Not saved yet = the old hard-coded values of announce.php
+if ((int)$max_peers_per_user < 1) $max_peers_per_user = '3';
+if ((int)$max_leech_per_user < 1) $max_leech_per_user = '1';
 
 // KPS
 $bonus          = $settings['bonus']          ?? 'enable';
@@ -1419,7 +1461,28 @@ stdhead();
                             <?php fsec('fa-filter', $lang->managesettings['sec_client_checks']); ?>
                             <div class="ag-grid">
                                 <?php fswitch('nc', (string)$nc === 'yes', $lang->managesettings['lbl_nc'], $lang->managesettings['tip_nc'], 'fa-plug-circle-xmark'); ?>
-                                <?php fswitch('bannedclientdetect', (string)$bannedclientdetect === 'yes', $lang->managesettings['lbl_bannedclientdetect'], '', 'fa-ban'); ?>
+                                <?php
+                                [$crTone, $crIcon] = match ($clientRulesMode) {
+                                    'blacklist' => ['t-red',   'fa-ban'],
+                                    'whitelist' => ['t-green', 'fa-list-check'],
+                                    default     => ['t-orange','fa-power-off'],
+                                };
+                                $crLabel = match ($clientRulesMode) {
+                                    'blacklist' => $lang->managesettings['client_mode_blacklist'] ?? 'Blacklist',
+                                    'whitelist' => $lang->managesettings['client_mode_whitelist'] ?? 'Whitelist',
+                                    default     => $lang->managesettings['client_mode_off'] ?? 'Off — all clients allowed',
+                                };
+                                ?>
+                                <div class="ag-field">
+                                    <div class="ag-switch <?= $crTone ?>">
+                                        <span class="ag-switch-icon"><i class="fa-solid <?= $crIcon ?>"></i></span>
+                                        <span class="ag-switch-text">
+                                            <span class="ag-switch-label"><?= htmlspecialchars((string)($lang->managesettings['lbl_client_rules'] ?? 'Client rules')) ?>: <?= htmlspecialchars((string)$crLabel) ?></span>
+                                            <span class="ag-switch-tip"><?= htmlspecialchars(ags_fmt((string)($lang->managesettings['tip_client_rules'] ?? 'Banned or limited clients: {1}'), $clientRulesBans)) ?></span>
+                                            <span class="d-block mt-2"><a class="btn btn-sm btn-outline-secondary ag-pill" href="index.php?act=allagents"><i class="fa-solid fa-sliders me-1"></i><?= htmlspecialchars((string)($lang->managesettings['btn_client_rules'] ?? 'Configure')) ?></a></span>
+                                        </span>
+                                    </div>
+                                </div>
                                 <?php fswitch('checkconnectable', (string)$checkconnectable === 'yes', $lang->managesettings['lbl_checkconnectable'], $lang->managesettings['tip_checkconnectable'], 'fa-wifi'); ?>
                                 <?php fswitch('checkip', (string)$checkip === 'yes', $lang->managesettings['lbl_checkip'], $lang->managesettings['tip_checkip'], 'fa-location-crosshairs'); ?>
                             </div>
@@ -1428,12 +1491,12 @@ stdhead();
                             <div class="ag-grid">
                                 <?php ftxt('announce_wait', (string)$announce_wait, $lang->managesettings['lbl_announce_wait'], $lang->managesettings['tip_announce_wait'], 'number', 'fa-hourglass-start'); ?>
                                 <?php ftxt('announce_interval', (string)$announce_interval, $lang->managesettings['lbl_announce_interval'], $lang->managesettings['tip_announce_interval'], 'number', 'fa-repeat'); ?>
-                                <?php ftxt('max_rate', (string)$max_rate, $lang->managesettings['lbl_max_rate'], $lang->managesettings['tip_max_rate'], 'number', 'fa-gauge-simple-high'); ?>
                             </div>
-                            <div class="ag-field mt-3">
-                                <label class="ag-label" for="f_allowed_clients"><i class="fa-solid fa-list-check"></i><?= $lang->managesettings['lbl_allowed_clients'] ?></label>
-                                <textarea class="form-control ag-input ag-mono" id="f_allowed_clients" name="configoption[allowed_clients]" rows="4"><?= htmlspecialchars((string)$allowed_clients) ?></textarea>
-                                <?= ags_hint($lang->managesettings['help_allowed_clients']) ?>
+
+                            <?php fsec('fa-laptop-code', $lang->managesettings['sec_clients_per_user'] ?? 'Clients per user', $lang->managesettings['sec_clients_per_user_hint'] ?? ''); ?>
+                            <div class="ag-grid">
+                                <?php ftxt('max_peers_per_user', (string)$max_peers_per_user, $lang->managesettings['lbl_max_peers_per_user'] ?? 'Clients per torrent (total)', '', 'number', 'fa-seedling'); ?>
+                                <?php ftxt('max_leech_per_user', (string)$max_leech_per_user, $lang->managesettings['lbl_max_leech_per_user'] ?? 'Downloading clients per torrent', '', 'number', 'fa-download'); ?>
                             </div>
 
                             <?php fsec('fa-database', $lang->managesettings['sec_announce_database']); ?>
