@@ -72,7 +72,7 @@ if (($CURUSER['id'] ?? 0) != 0) {
 }
 
 /* ── Who's Online ────────────────────────────────────────────────────── */
-$timesearch  = TIMENOW - (int)$wolcutoffmins;
+$timesearch  = TIMENOW - (int)$wolcutoffmins * 60;
 $membercount = $guestcount = $anoncount = 0;
 $forum_viewers = $doneusers = $onlinemembers = [];
 

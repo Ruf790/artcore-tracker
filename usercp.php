@@ -136,7 +136,7 @@ function build_avatar_html(array $useravatar): string
 
     return '<div style="position:relative;display:inline-block;">'
          . '<img id="avatarImage" class="' . $avatarClass . '" src="' . $useravatar['image'] . '" alt="" '
-         . 'object-fit:cover;cursor:pointer;" data-original-avatar="' . $useravatar['image'] . '" data-max-mb="' . $maxMb . '">'
+         . 'style="object-fit:cover;cursor:pointer;" data-original-avatar="' . $useravatar['image'] . '" data-max-mb="' . $maxMb . '">'
          . '<input type="file" id="avatarInput" name="avatarupload" style="display:none;" accept="image/*">'
          . '</div>';
 }
@@ -748,7 +748,7 @@ if ($mybb->input['action'] === 'password') {
         .   '<i class="fa-solid fa-shield-halved"></i>'
         .   '<div><strong>' . $lang->usercp['lbl_security_tip'] . '</strong> ' . sprintf($lang->usercp['hint_password_tip'], $minLen)
         .     '<div class="mt-1 small"><i class="fa-solid fa-circle-info me-1"></i>'
-        .       sprintf($lang->usercp['hint_password_length'], $minLen, $maxLen) . ' ' . $requirecomplexpasswords
+        .       sprintf($lang->usercp['hint_password_length'], $minLen, $maxLen)
         .     '</div>'
         .   '</div>'
         . '</div>'
@@ -882,8 +882,7 @@ if ($mybb->input['action'] === 'do_avatar' && $mybb->request_method === 'post') 
             } else {
                 fwrite($fp, $file);
                 fclose($fp);
-                [, , $type] = @getimagesize($tmp_name);
-                [$width, $height] = @getimagesize($tmp_name);
+                [$width, $height, $type] = @getimagesize($tmp_name) ?: [0, 0, 0];
                 @unlink($tmp_name);
                 if (!$type) {
                     $avatar_error = $lang->usercp['error_invalidavatarurl'];
@@ -1070,9 +1069,12 @@ if ($mybb->input['action'] === 'do_addsubscription' && $mybb->get_input('type') 
     $referrer = $mybb->get_input('referrer');
     if ($referrer) {
         if (!str_starts_with($referrer, $BASEURL . '/')) {
-            $referrer = str_starts_with($referrer, '/')
-                ? substr($referrer, 1)
-                : end(explode('/', $referrer));
+            if (str_starts_with($referrer, '/')) {
+                $referrer = substr($referrer, 1);
+            } else {
+                $segments = explode('/', $referrer);
+                $referrer = end($segments);
+            }
             $referrer = $BASEURL . '/' . $referrer;
         }
         $url = htmlspecialchars_uni($referrer);
@@ -1107,13 +1109,13 @@ if ($mybb->input['action'] === 'addsubscription') {
         $thread = get_thread($mybb->get_input('tid', MyBB::INPUT_INT));
         if (!$thread || $thread['visible'] == -1) { stderr($lang->global['error_invalidthread']); }
 
-        add_breadcrumb('nav_subthreads', 'usercp.php?action=subscriptions');
-        add_breadcrumb('nav_addsubscription');
+        add_breadcrumb($lang->usercp['nav_subthreads'], 'usercp.php?action=subscriptions');
+        add_breadcrumb($lang->usercp['nav_addsubscription']);
 
         $forumpermissions = forum_permissions($thread['fid']);
         if ($forumpermissions['canview'] == 0 || $forumpermissions['canviewthreads'] == 0
             || (isset($forumpermissions['canonlyviewownthreads']) && $forumpermissions['canonlyviewownthreads'] != 0
-                && $thread['uid'] != $mybb->user['uid'])) {
+                && $thread['uid'] != $CURUSER['id'])) {
             error_no_permission();
         }
 
@@ -1121,7 +1123,6 @@ if ($mybb->input['action'] === 'addsubscription') {
 
         $referrer = $server_http_referer ?: '';
         $thread['subject'] = htmlspecialchars_uni($parser->parse_badwords($thread['subject']));
-        $subscribe_to_thread = sprintf($lang->usercp['subscribe_to_thread'], $thread['subject']);
 
         $notification_none_checked = $notification_email_checked = $notification_pm_checked = '';
         match ($CURUSER['subscriptionmethod']) {
@@ -1132,7 +1133,7 @@ if ($mybb->input['action'] === 'addsubscription') {
         };
 
         $plugins->run_hooks('usercp2_addsubscription_thread');
-        stdhead($lang->usercp['subscribe_to_thread']);
+        stdhead($lang->usercp['do_subscribe']);
         build_breadcrumb();
         
         $notif_radio = static fn(string $id, string $value, string $checked, string $icon, string $tone, string $label, string $desc): string =>
@@ -1141,7 +1142,7 @@ if ($mybb->input['action'] === 'addsubscription') {
             . '<span><i class="fa-solid ' . $icon . ' text-' . $tone . ' me-1"></i><strong>' . $label . '</strong>'
             . '<span class="d-block st-meta fw-normal">' . $desc . '</span></span></label>';
 
-        echo ucp_open('fa-bell', 'info', $lang->usercp['subscribe_to_thread'], $thread['subject'])
+        echo ucp_open('fa-bell', 'info', $lang->usercp['do_subscribe'], $thread['subject'])
             . '<form action="usercp.php" method="post" name="input">'
             . '<input type="hidden" name="my_post_key" value="' . $mybb->post_code . '" />'
             . '<input type="hidden" name="action" value="do_addsubscription" />'
@@ -1213,7 +1214,7 @@ if ($sig && $heading) {
         . '<div class="st-card__body">' . $sigpreview . '</div></div>';
 }
 
-    if ($mybb->user['suspendsignature'] && $mybb->user['suspendsigtime'] > TIMENOW) {
+    if (!empty($mybb->user['suspendsignature']) && $mybb->user['suspendsigtime'] > TIMENOW) {
         $plugins->run_hooks('usercp_editsig_end');
         
         $editsig = ucp_open('fa-signature', 'warning', $lang->usercp['edit_sig'])
@@ -1246,12 +1247,6 @@ if ($sig && $heading) {
 
         $plugins->run_hooks('usercp_editsig_end');
         
-        $sig_radio = static fn(string $id, string $value, string $checked, string $icon, string $tone, string $label, string $hint): string =>
-            '<label class="st-check" for="' . $id . '">'
-            . '<input type="radio" class="form-check-input" name="updateposts" value="' . $value . '" id="' . $id . '" ' . $checked . ' />'
-            . '<span><i class="fa-solid ' . $icon . ' text-' . $tone . ' me-1"></i>' . $label
-            . '<span class="d-block st-meta fw-normal">' . $hint . '</span></span></label>';
-
         $editsig = ucp_open('fa-signature', 'primary', $lang->usercp['edit_sig'], $lang->usercp['hint_sig_sub'])
             . $error
             . $signature
@@ -1268,10 +1263,7 @@ if ($sig && $heading) {
             . '</div>'
 
             . ucp_sec_open('fa-pen-fancy', 'info', $lang->usercp['lbl_sig_guidelines'])
-            .   '<p class="st-hint mt-0 mb-3"><i class="fa-solid fa-circle-info"></i>' . $lang->usercp['hint_sig_guidelines'] . '</p>'
-            .   $sig_radio('enableSig', 'enable', '', 'fa-circle-check', 'success', $lang->usercp['enable_sig_posts'], $lang->usercp['hint_sig_enable_all'])
-            .   $sig_radio('disableSig', 'disable', '', 'fa-circle-xmark', 'danger', $lang->usercp['disable_sig_posts'], $lang->usercp['hint_sig_disable_all'])
-            .   $sig_radio('leaveSig', '0', 'checked="checked"', 'fa-clock', 'secondary', $lang->usercp['leave_sig_settings'], $lang->usercp['hint_sig_future'])
+            .   '<p class="st-hint my-0"><i class="fa-solid fa-circle-info"></i>' . $lang->usercp['hint_sig_guidelines'] . '</p>'
             . ucp_sec_close()
 
             . '<div class="st-submitbar">'
@@ -1314,16 +1306,6 @@ if ($mybb->input['action'] === 'do_profile' && $mybb->request_method === 'post')
         'year'  => $mybb->get_input('bday3', MyBB::INPUT_INT),
     ];
 
-    $passhint    = $mybb->get_input('passhint', MyBB::INPUT_INT);
-    $hintanswer  = trim($mybb->get_input('hintanswer'));
-    $secret_errors = [];
-
-    if ($passhint > 0 && $hintanswer === '') {
-        $secret_errors[] = $lang->usercp['err_secret_answer'];
-    } elseif ($passhint === 0 && $hintanswer !== '') {
-        $secret_errors[] = $lang->usercp['err_secret_question'];
-    }
-
     require_once INC_PATH . '/datahandlers/user.php';
     $userhandler = new UserDataHandler('update');
     $userhandler->set_data([
@@ -1334,48 +1316,20 @@ if ($mybb->input['action'] === 'do_profile' && $mybb->request_method === 'post')
         'birthdayprivacy'   => $mybb->get_input('birthdayprivacy'),
     ]);
 
-    $userhandler_valid  = $userhandler->validate_user();
-    $has_secret_errors  = !empty($secret_errors);
-
-    if (!$userhandler_valid || $has_secret_errors) {
-        $errors = [];
-
-        if (!$userhandler_valid) {
-            $user_errors = $userhandler->get_friendly_errors();
-            $errors      = array_merge($errors, is_array($user_errors) ? $user_errors : [$user_errors]);
-
-            $raw_errors = $userhandler->get_errors();
-            if (array_key_exists('invalid_birthday_privacy', $raw_errors)
-                || array_key_exists('conflicted_birthday_privacy', $raw_errors)) {
-                $mybb->input['birthdayprivacy'] = $CURUSER['birthdayprivacy'];
-                $bday = explode('-', $CURUSER['birthday']);
-                if (isset($bday[2])) { $mybb->input['bday3'] = $bday[2]; }
-            }
+    if (!$userhandler->validate_user()) {
+        $errors     = $userhandler->get_friendly_errors();
+        $raw_errors = $userhandler->get_errors();
+        if (array_key_exists('invalid_birthday_privacy', $raw_errors)
+            || array_key_exists('conflicted_birthday_privacy', $raw_errors)) {
+            $mybb->input['birthdayprivacy'] = $CURUSER['birthdayprivacy'];
+            $bday = explode('-', $CURUSER['birthday']);
+            if (isset($bday[2])) { $mybb->input['bday3'] = $bday[2]; }
         }
 
-        $errors = array_merge($errors, $secret_errors);
         $errors = inline_error($errors);
-        $mybb->input['action']      = 'profile';
-        $mybb->input['passhint']    = $passhint;
-        $mybb->input['hintanswer']  = $hintanswer;
+        $mybb->input['action'] = 'profile';
     } else {
         $userhandler->update_user();
-
-        if ($passhint > 0 && $hintanswer !== '') {
-            $hashed_answer = md5($hintanswer);
-            $query = $db->sql_query_prepared("SELECT userid FROM ts_secret_questions WHERE userid = ?", [(int)$CURUSER['id']]);
-            if ($query && $db->num_rows($query) > 0) {
-                $db->sql_query_prepared(
-                    "UPDATE ts_secret_questions SET passhint = ?, hintanswer = ? WHERE userid = ?",
-                    [$passhint, $hashed_answer, (int)$CURUSER['id']]
-                );
-            } else {
-                $db->sql_query_prepared(
-                    "INSERT INTO ts_secret_questions (`userid`,`passhint`,`hintanswer`) VALUES (?,?,?)",
-                    [(int)$CURUSER['id'], $passhint, $hashed_answer]
-                );
-            }
-        }
 
         $plugins->run_hooks('usercp_do_profile_end');
         redirect('usercp.php?action=profile', $lang->usercp['redirect_profileupdated']);
@@ -1787,16 +1741,15 @@ if ($mybb->input['action'] === 'forumsubscriptions') {
                 . '<div class="st-frow__last-text">' . $lang->global['lastvisit_hidden'] . '</div>';
 
         } else {
-            $forum['lastpostsubject'] = htmlspecialchars_uni($parser->parse_badwords($forum['lastpostsubject']));
+            $subject_raw         = $parser->parse_badwords((string) $forum['lastpostsubject']);
             $lastpost_date       = my_datee('relative', $forum['lastpost']);
             $lastposter          = htmlspecialchars_uni($forum['lastposter'] ?: $lang->guest);
             $lastpost_profilelink = ($forum['lastposteruid'] == 0)
                 ? $lastposter
                 : build_profile_link($lastposter, $forum['lastposteruid']);
-            $full_lastpost_subject = $lastpost_subject = htmlspecialchars_uni($forum['lastpostsubject']);
-            if (mb_strlen($lastpost_subject) > 25) {
-                $lastpost_subject = mb_substr($lastpost_subject, 0, 25) . '...';
-            }
+            $full_lastpost_subject = htmlspecialchars_uni($subject_raw);
+            // Сначала обрезаем, потом экранируем — иначе можно разрезать &quot;
+            $lastpost_subject = htmlspecialchars_uni(mb_strlen($subject_raw) > 25 ? mb_substr($subject_raw, 0, 25) . '...' : $subject_raw);
             $lastpost_link = get_thread_link($forum['lastposttid'], 0, 'lastpost');
 
             $lastpost = '<avatarep_uid_[' . $forum['lastposteruid'] . ']>'
@@ -2005,6 +1958,9 @@ if ($mybb->input['action'] === 'bookmarks') {
 </div>
 HTML;
 
+    stdhead($lang->usercp['lbl_my_bookmarks'] . ' - ' . $SITENAME);
+    build_breadcrumb();
+    echo $bookmarks_html;
     ?>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
@@ -2085,9 +2041,6 @@ document.addEventListener('DOMContentLoaded', function () {
 </script>
     <?php
 
-    stdhead($lang->usercp['lbl_my_bookmarks'] . ' - ' . $SITENAME);
-    build_breadcrumb();
-    echo $bookmarks_html;
     stdfoot();
     exit;
 }
@@ -2238,7 +2191,11 @@ if ($mybb->input['action'] === 'manage_files') {
                   <div class="modal-body">{$lang->usercp['hint_confirm_delete_all_files']}</div>
                   <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{$lang->usercp['cancel']}</button>
-                    <a href="usercp.php?action=remove_all_files&amp;my_post_key={$post_code}" class="btn btn-danger">{$lang->usercp['btn_yes_delete_all']}</a>
+                    <form action="usercp.php" method="post" class="m-0">
+                      <input type="hidden" name="action" value="remove_all_files">
+                      <input type="hidden" name="my_post_key" value="{$post_code}">
+                      <button type="submit" class="btn btn-danger">{$lang->usercp['btn_yes_delete_all']}</button>
+                    </form>
                   </div>
                 </div>
               </div>
@@ -2330,7 +2287,7 @@ if ($mybb->input['action'] === 'do_remove_files') {
 // ══════════════════════════════════════════════════════════════════════════
 // ACTION: remove_all_files
 // ══════════════════════════════════════════════════════════════════════════
-if ($mybb->input['action'] === 'remove_all_files') {
+if ($mybb->input['action'] === 'remove_all_files' && $mybb->request_method === 'post') {
     verify_post_check($mybb->get_input('my_post_key'));
 
     $uid   = (int) $CURUSER['id'];
@@ -2408,8 +2365,8 @@ if ($mybb->input['action'] === 'acceptrequest') {
 
     require_once INC_PATH . '/functions_pm.php';
     send_pm([
-        'subject' => $lang->usercp['buddyrequest_accepted_request_message'],
-        'message' => $lang->usercp['buddyrequest_accepted_request'],
+        'subject' => $lang->usercp['buddyrequest_accepted_request'],
+        'message' => $lang->usercp['buddyrequest_accepted_request_message'],
         'touid'   => $user['id'],
     ], $CURUSER['id'], true);
 
@@ -2426,7 +2383,7 @@ if ($mybb->input['action'] === 'declinerequest') {
     if (empty($request)) { stderr($lang->usercp['invalid_request']); }
 
     $plugins->run_hooks('usercp_declinerequest_start');
-    $user = get_user($request['uid']);
+    $user = get_user((int) $request['uid']);
     if (empty($user)) { stderr($lang->usercp['user_doesnt_exist']); }
 
     $db->sql_query_prepared("DELETE FROM buddyrequests WHERE id = ?", [(int) $request['id']]);
@@ -2497,21 +2454,21 @@ if ($mybb->input['action'] === 'do_editlists') {
                 $found_users++;
 
                 if (in_array($user['id'], $existing_users) || in_array($user['id'], $selected_list)) {
-                    $string        = 'users_already_on_' . ($isIgnored ? 'ignored' : 'buddy') . '_list';
+                    $string        = 'users_already_on_' . ($isIgnored ? 'ignore' : 'buddy') . '_list';
                     if (in_array($user['id'], $selected_list)) { $string .= '_alt'; }
-                    $error_message = $lang->$string;
+                    $error_message = $lang->usercp[$string];
                     array_pop($users);
                     continue;
                 }
 
                 if (isset($requests[$user['id']])) {
-                    $error_message = $isIgnored ? 'users_already_sent_request_alt' : 'users_already_sent_request';
+                    $error_message = $lang->usercp[$isIgnored ? 'users_already_sent_request_alt' : 'users_already_sent_request'];
                     array_pop($users);
                     continue;
                 }
 
                 if (isset($requests_rec[$user['id']])) {
-                    $error_message = $isIgnored ? 'users_already_rec_request_alt' : 'users_already_rec_request';
+                    $error_message = $lang->usercp[$isIgnored ? 'users_already_rec_request_alt' : 'users_already_rec_request'];
                     array_pop($users);
                     continue;
                 }
@@ -2519,7 +2476,14 @@ if ($mybb->input['action'] === 'do_editlists') {
                 if ($user['buddyrequestsauto'] == 1 && !$isIgnored) {
                     $existing_users[] = $user['id'];
                     require_once INC_PATH . '/functions_pm.php';
-                    send_pm($user['id'], $lang->usercp['buddyrequest_new_buddy_message'], $lang->usercp['buddyrequest_new_buddy'], $CURUSER['id']);
+                    send_pm([
+                        'subject'       => ['buddyrequest_new_buddy'],
+                        'message'       => ['buddyrequest_new_buddy_message'],
+                        'touid'         => (int) $user['id'],
+                        'receivepms'    => (int) $user['buddyrequestspm'],
+                        'language'      => $user['language'],
+                        'language_file' => 'usercp',
+                    ], (int) $CURUSER['id']);
                 } elseif ($user['buddyrequestsauto'] != 1 && !$isIgnored) {
                     $db->sql_query_prepared(
                         "INSERT INTO buddyrequests (`uid`,`touid`,`date`) VALUES (?,?,?)",
@@ -2568,11 +2532,11 @@ if ($mybb->input['action'] === 'do_editlists') {
             $del_user = get_user($del_id);
             if (!empty($del_user) && !$isIgnored) {
                 $bl  = $del_user['buddylist'] ? explode(',', $del_user['buddylist']) : [];
-                $k2  = array_search($del_id, $bl);
+                $k2  = array_search((int) $CURUSER['id'], $bl);
                 if ($k2 !== false) { unset($bl[$k2]); }
                 $nl  = preg_replace(['#,{2,}#', '#[^0-9,]#'], [',', ''], implode(',', $bl));
                 $nl  = trim($nl, ',');
-                $db->sql_query_prepared("UPDATE users SET buddylist = ? WHERE id = ?", [$nl, (int) $del_user['uid']]);
+                $db->sql_query_prepared("UPDATE users SET buddylist = ? WHERE id = ?", [$nl, (int) $del_user['id']]);
             }
             $tmpl = $isIgnored ? $lang->usercp['removed_from_ignore_list'] : $lang->usercp['removed_from_buddy_list'];
             $message = sprintf($tmpl, htmlspecialchars_uni($del_user['username'] ?? ''));
@@ -2622,7 +2586,7 @@ if ($mybb->input['action'] === 'do_editlists') {
 if ($mybb->input['action'] === 'editlists') {
     $plugins->run_hooks('usercp_editlists_start');
 
-    $timecut    = TIMENOW - ($wolcutoffmins ?? 900);
+    $timecut    = TIMENOW - max(1, (int) ($wolcutoffmins ?? 15)) * 60; // настройка в минутах
     $buddy_list = '';
     $buddy_count = 0;
 
@@ -3123,10 +3087,8 @@ if ($mybb->input['action'] === 'drafts') {
 // ══════════════════════════════════════════════════════════════════════════
 if ($mybb->input['action'] === 'profile') {
     if ($errors) {
-        $user = $mybb->input;
         $bday = [$mybb->input['bday1'], $mybb->input['bday2'], (int) $mybb->input['bday3']];
     } else {
-        $user = $CURUSER['id'];
         $bday = explode('-', $CURUSER['birthday']);
         $bday[1] ??= 0;
     }
@@ -3141,7 +3103,10 @@ if ($mybb->input['action'] === 'profile') {
     }
 
     $bdaymonthsel = array_fill(1, 12, '');
-    $bdaymonthsel[$bday[1]] = 'selected="selected"';
+    $bday_month = (int) $bday[1];
+    if ($bday_month >= 1 && $bday_month <= 12) {
+        $bdaymonthsel[$bday_month] = 'selected="selected"';
+    }
 
     $allselected = $noneselected = $ageselected = '';
     match ($CURUSER['birthdayprivacy'] ?? 'all') {
@@ -3149,21 +3114,6 @@ if ($mybb->input['action'] === 'profile') {
         'age'   => $ageselected  = ' selected="selected"',
         default => $allselected  = ' selected="selected"',
     };
-
-    $QArray = [
-        1 => 'What is your name of first school?',
-        2 => "What is your pet's name?",
-        3 => "What is your mothers maiden name?",
-    ];
-
-    $current_passhint   = $errors ? (int) ($mybb->input['passhint'] ?? 0) : 0;
-    $hintanswer_value   = $errors ? htmlspecialchars_uni($mybb->input['hintanswer'] ?? '') : '';
-
-    $secret_questions_options = '<option value="0">-- Select Question --</option>';
-    foreach ($QArray as $id => $question) {
-        $selected = ($current_passhint === $id) ? 'selected="selected"' : '';
-        $secret_questions_options .= '<option value="' . $id . '" ' . $selected . '>' . htmlspecialchars_uni($question) . '</option>';
-    }
 
     $plugins->run_hooks('usercp_profile_end');
     stdhead($lang->usercp['edit_profile']);
@@ -3486,55 +3436,100 @@ if (!$mybb->input['action']) {
 
     $colspan = 2;
     $ss      = sprintf($lang->usercp['posts_day'], ts_nf($perday), $percent);
-    $regdate = my_datee('relative', $CURUSER['added']);
+    $regdate = my_datee($dateformat, $CURUSER['added']);
     $bonus   = $CURUSER['seedbonus'];
     $com     = $CURUSER['comms'];
 
 
-    $useravatar    = format_avatar($CURUSER['avatar'], $CURUSER['avatardimensions']);
-    $currentavatar = build_avatar_html($useravatar);
+    $useravatar = format_avatar($CURUSER['avatar'], $CURUSER['avatardimensions']);
 
-    $mybb->user['email'] = htmlspecialchars_uni($CURUSER['email']);
-    $usergroup           = htmlspecialchars_uni($groupscache[$CURUSER['usergroup']]['title']);
-    $username            = build_profile_link(
+    $email       = htmlspecialchars_uni($CURUSER['email']);
+    $group_row   = $groupscache[$CURUSER['usergroup']] ?? [];
+    $usergroup   = htmlspecialchars_uni(strip_tags((string)($group_row['title'] ?? '')));
+    $username    = build_profile_link(
         format_name(htmlspecialchars_uni($CURUSER['username']), (int)$CURUSER['usergroup']),
         $CURUSER['id']
     );
     $mybb->user['posts'] = ts_nf($CURUSER['postnum']);
+
+    // Цвет группы — для кольца вокруг аватара (как в member.php)
+    require_once INC_PATH . '/functions_profile_extra.php';
+    $group_color = pfx_group_color((string)($group_row['namestyle'] ?? ''));
+
+    // Рейтинг
+    $up   = (int)($CURUSER['uploaded']   ?? 0);
+    $down = (int)($CURUSER['downloaded'] ?? 0);
+    $ratio_num  = $down > 0 ? $up / $down : ($up > 0 ? INF : 0.0);
+    $ratio_txt  = is_infinite($ratio_num) ? '∞' : number_format($ratio_num, 2);
+    $ratio_tone = match (true) {
+        $up === 0 && $down === 0 => 'muted',
+        $ratio_num >= 1.0        => 'success',
+        $ratio_num >= 0.5        => 'warning',
+        default                  => 'danger',
+    };
 
     $plugins->run_hooks('usercp_end');
     stdhead($lang->usercp['user_cp']);
     
     build_breadcrumb();
 
-    $home_row = static fn(string $icon, string $tone, string $lbl, string $val): string =>
-        '<div class="st-row"><span class="st-row__lbl"><i class="fa-solid ' . $icon . ' text-' . $tone . '"></i>' . $lbl . '</span>'
-        . '<span class="st-row__val">' . $val . '</span></div>';
+    $avatar_max_mb = round(($avatarsize ?? 0) / 1024);
+    // id avatarImage / avatarInput нужны avatar_upload.js
+    $home_avatar = !empty($useravatar['is_html'])
+        ? '<span id="avatarImage" class="uh-ava__none" data-max-mb="' . $avatar_max_mb . '"><i class="fa-solid fa-user"></i></span>'
+        : '<img id="avatarImage" src="' . $useravatar['image'] . '" alt="" data-max-mb="' . $avatar_max_mb . '">';
 
+    $home_lbl = static fn(string $s): string => rtrim(trim($s), ':');
+
+    // Плитка: [иконка, тон, значение, подпись, строка снизу, ссылка]
+    $home_kpi = static function (string $icon, string $tone, string $val, string $lbl, string $sub = '', string $href = ''): string {
+        $tag = $href !== '' ? 'a' : 'div';
+        return '<' . $tag . ($href !== '' ? ' href="' . $href . '"' : '') . ' class="st-kpi">'
+            . '<span class="st-ico st-soft-' . $tone . '"><i class="fa-solid ' . $icon . '"></i></span>'
+            . '<div class="min-w-0"><div class="st-kpi__val">' . $val . '</div><div class="st-kpi__lbl">' . $lbl . '</div>'
+            . ($sub !== '' ? '<div class="uh-kpi__sub">' . $sub . '</div>' : '') . '</div>'
+            . '<i class="fa-solid ' . $icon . ' st-kpi__bg" aria-hidden="true"></i></' . $tag . '>';
+    };
+
+    // ucp-home.css — после ucp_open(): должен идти позже st-ui.css
     echo ucp_open('fa-house', 'primary', $lang->usercp['user_cp'])
-        . '<div class="st-card mb-3"><div class="st-card__body"><div class="row align-items-center g-4">'
-        .   '<div class="col-md-auto text-center">'
-        .     '<div class="d-inline-block">' . $currentavatar . '</div>'
-        .     '<div class="mt-2"><span class="st-badge st-soft-success"><i class="fa-solid fa-circle"></i>' . $lang->usercp['online'] . '</span></div>'
+        . '<link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/ucp-home.css?ver=1">'
+        . '<div class="uh-home" style="--uh-c:' . htmlspecialchars($group_color, ENT_QUOTES, 'UTF-8') . '">'
+
+        // ── Шапка: сетка, аватар, имя ──
+        . '<div class="st-card uh-head">'
+        .   '<div class="uh-cover">' . ($usergroup !== '' ? '<span class="uh-cover__grp" title="' . $home_lbl($lang->usercp['primary_usergroup']) . '">' . $usergroup . '</span>' : '') . '</div>'
+        .   '<div class="uh-ava">' . $home_avatar
+        .     '<label class="uh-ava__edit" for="avatarInput" title="' . $lang->usercp['change_avatar'] . '"><i class="fa-solid fa-camera"></i></label>'
+        .     '<input type="file" id="avatarInput" name="avatarupload" accept="image/*" hidden>'
         .   '</div>'
-        .   '<div class="col-md min-w-0">'
-        .     '<div class="st-title mb-3"><i class="fa-solid fa-user text-primary me-2"></i>' . $username . '</div>'
-        .     '<div class="row g-3">'
-        .       '<div class="col-md-6"><div class="st-rows">'
-        .         $home_row('fa-comment', 'primary', $lang->usercp['postnum'],
-                      '<a href="search.php?action=finduser&amp;uid=' . $CURUSER['id'] . '">' . $mybb->user['posts'] . ' ' . $ss . '</a>')
-        .         $home_row('fa-comments', 'info', $lang->usercp['comentsss'],
-                      '<a href="userhistory.php?action=viewcomments&amp;id=' . $CURUSER['id'] . '">' . $com . '</a>')
-        .         $home_row('fa-star', 'warning', $lang->usercp['bpoints'], '<a href="mybonus.php">' . $bonus . '</a>')
-        .       '</div></div>'
-        .       '<div class="col-md-6"><div class="st-rows">'
-        .         $home_row('fa-envelope', 'danger', $lang->usercp['email'], $CURUSER['email'])
-        .         $home_row('fa-calendar-days', 'success', $lang->usercp['registration_date'], $regdate)
-        .         $home_row('fa-users', 'secondary', $lang->usercp['primary_usergroup'], $usergroup)
-        .       '</div></div>'
+        .   '<div class="uh-info flex-grow-1 min-w-0">'
+        .     '<div class="st-title uh-name">' . $username . '</div>'
+        .     '<div class="uh-chips">'
+        .       '<span class="uh-chip uh-chip--on"><span class="uh-dot"></span>' . $lang->usercp['online'] . '</span>'
+        .       '<span class="uh-chip" title="' . $home_lbl($lang->usercp['email']) . '"><i class="fa-solid fa-envelope text-danger"></i><strong>' . $email . '</strong></span>'
+        .       '<span class="uh-chip" title="' . $home_lbl($lang->usercp['registration_date']) . '"><i class="fa-solid fa-calendar-days text-success"></i><strong>' . $regdate . '</strong></span>'
         .     '</div>'
         .   '</div>'
-        . '</div></div></div>'
+        .   '<div class="uh-btns">'
+        .     '<a href="' . get_profile_link($CURUSER['id']) . '" class="btn btn-sm btn-primary st-pill"><i class="fa-solid fa-id-card me-1"></i>' . $lang->usercpnav['ucp_nav_view_profile'] . '</a>'
+        .     '<a href="usercp.php?action=options" class="btn btn-sm btn-outline-secondary st-pill"><i class="fa-solid fa-sliders me-1"></i>' . $lang->usercp['nav_options'] . '</a>'
+        .   '</div>'
+        . '</div>'
+
+        // ── Плитки ──
+        . '<div class="uh-kpis">'
+        .   $home_kpi('fa-scale-balanced', $ratio_tone, $ratio_txt, htmlspecialchars_uni($lang->member['lbl_ratio']))
+        .   $home_kpi('fa-cloud-arrow-up', 'success', mksize($up), htmlspecialchars_uni($lang->member['lbl_uploaded']))
+        .   $home_kpi('fa-cloud-arrow-down', 'danger', mksize($down), htmlspecialchars_uni($lang->member['lbl_downloaded']))
+        .   $home_kpi('fa-comment', 'primary', $mybb->user['posts'], $home_lbl($lang->usercp['postnum']), trim($ss, '() '),
+                'search.php?action=finduser&amp;uid=' . (int)$CURUSER['id'])
+        .   $home_kpi('fa-comments', 'info', ts_nf($com), $home_lbl($lang->usercp['comentsss']), '',
+                'userhistory.php?action=viewcomments&amp;id=' . (int)$CURUSER['id'])
+        .   $home_kpi('fa-coins', 'warning', (string)$bonus, $home_lbl($lang->usercp['bpoints']), '', 'mybonus.php')
+        . '</div>'
+
+        . '</div>'
         . ucp_close();
 
     // Скрипты — после разметки страницы (раньше выводились до stdhead())
@@ -3563,6 +3558,12 @@ if ($mybb->input['action'] === 'do_2fa' && $mybb->request_method === 'post') {
 
     $uid  = (int)$CURUSER['id'];
     $mode = $mybb->get_input('mode'); // 'enable' | 'disable' | 'confirm' | 'regen_codes'
+
+    // 2FA уже включена: новый секрет — только через отключение с паролем.
+    // Иначе чужая сессия могла бы перепривязать 2FA и получить резервные коды.
+    if (in_array($mode, ['enable', 'confirm'], true) && totp_is_enabled($uid)) {
+        redirect('usercp.php?action=2fa');
+    }
 
     // ── Notify the account owner of a 2FA status change ─────────────────────
     $notify_2fa_change = function (int $uid, bool $enabled) use ($db, $SITENAME, $lang): void {

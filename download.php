@@ -115,11 +115,14 @@ if ($action_type === 'rss') {
     require TSDIR . '/cache/usergroups.php';
     $rss_group = $usergroupscache[$rss_user['usergroup']] ?? [];
 
-    // Проверяем что пользователь активен и не забанен
+    // Проверяем что пользователь активен и не забанен.
+    // Было: $rss_user['status'] — такой колонки нет (она называется ustatus), поэтому проверка
+    // всегда проваливалась и скачивание по RSS-ссылке не работало ни у кого;
+    // а isbannedgroup === '1' не срабатывает, если в кэше групп число, а не строка.
     if (
-        ($rss_group['isbannedgroup'] ?? '') === '1'
-        || $rss_user['enabled']  !== 'yes'
-        || $rss_user['status']   !== 'confirmed'
+        (int)($rss_group['isbannedgroup'] ?? 0) === 1
+        || ($rss_user['enabled'] ?? '') !== 'yes'
+        || ($rss_user['ustatus'] ?? '') !== 'confirmed'
     ) {
         download_error();
     }
@@ -164,7 +167,7 @@ if (!is_valid_id($id)) {
 // ---------------------------------------------------------------------------
 
 $res = $db->sql_query_prepared(
-    'SELECT t.id, t.name, t.filename, t.size, t.owner, t.free
+    'SELECT t.id, t.name, t.filename, t.size, t.owner, t.free, t.banned
      FROM torrents t
      LEFT JOIN categories c ON t.category = c.id
      WHERE t.id = ?',
@@ -174,6 +177,11 @@ $row = $res ? $db->fetch_array($res) : null;
 
 // Проверяем существование торрента ДО обращения к полям $row
 if (!$row) {
+    download_error($lang->download['error1']);
+}
+
+// Забаненную раздачу скачивает только стафф (как в scrape.php и announce.php — там она тоже не работает)
+if (($row['banned'] ?? 'no') === 'yes' && !is_mod($usergroups)) {
     download_error($lang->download['error1']);
 }
 

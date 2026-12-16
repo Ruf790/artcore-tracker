@@ -18,12 +18,7 @@ const BANNED_PORTS = [
     6886, 6887, 6889, 65535,
 ];
 
-// Сколько клиентов одного пользователя допускается на одном торренте
-const MAX_PEERS_PER_USER = 3;   // всего (сидирование)
-const MAX_LEECH_PER_USER = 1;   // одновременно скачивающих
 
-// Возраст раздачи в днях => интервал анонса в секундах (по убыванию возраста)
-const OLD_TORRENT_INTERVALS = [30 => 3600, 7 => 2700];
 
 // ── Функции ───────────────────────────────────────────────
 
@@ -302,6 +297,11 @@ function ensure_snatched(mysqli $db, int $torrentId, int $userId, int $port, str
 
 require TSDIR . '/include/config_announce.php';
 
+// Сколько клиентов одного пользователя допускается на одном торренте
+// (Settings → Announce; в config_announce.php их ещё нет — старые 3 и 1)
+$maxPeersPerUser = max(1, (int)($max_peers_per_user ?? 0) ?: 3);   // всего
+$maxLeechPerUser = max(1, (int)($max_leech_per_user ?? 0) ?: 1);   // одновременно скачивающих
+
 $langFile = TSDIR . '/include/languages/english/announce.lang.php';
 if (file_exists($langFile)) require $langFile;
 $l_defaults = [
@@ -319,6 +319,7 @@ $l_defaults = [
         'antispam'      => 'Please wait before re-announcing.',
         'maxleech'      => 'You are already downloading this torrent from another client.',
         'maxseedip'     => 'You cannot seed this torrent from more than one client on the same IP.',
+        'maxpeers'      => 'You are already using this torrent from {1} clients. Stop one of them first.',
 ];
 // Недостающие ключи в языковом файле добираем значениями по умолчанию
 $l = array_merge($l_defaults, (isset($l) && is_array($l)) ? $l : []);
@@ -391,6 +392,20 @@ if (in_array($port, BANNED_PORTS, true)) {
     stop($l['invalidport']);
 }
 
+// ── Проверка клиентов (admin/allagents.php → cache/client_rules.php) ──
+// Единственный выключатель — режим на странице allagents (Выкл. / чёрный / белый список).
+// От него же зависит отказ клиентам без User-Agent (проверка 9 ниже).
+// До подключения к базе. Нет файла правил — проверка выключена. stopped пропускаем,
+// чтобы запрещённый клиент всё равно снялся с раздачи и его трафик засчитался.
+$clientCfg  = is_file(TSDIR . '/cache/client_rules.php') ? include TSDIR . '/cache/client_rules.php' : null;
+$clientMode = is_array($clientCfg) ? (string)($clientCfg['mode'] ?? 'off') : 'off';
+if ($clientMode !== 'off' && $event !== 'stopped') {
+    require_once TSDIR . '/include/functions_clients.php';
+    if (($clientWhy = client_refusal($peer_id, $clientCfg)) !== null) {
+        stop($clientWhy);
+    }
+}
+
 if ($passkey === 'tssespecialtorrentv1byxamsep2007') {
     stop(($l['registerfirst']) . ($BASEURL ?? '') . '/signup.php');
 }
@@ -438,10 +453,7 @@ $userId = (int)$Result['userid'];
 
 // Интервал анонса: не меньше настроенного, для старых раздач больше
 $real_interval = (int)($announce_interval ?? 1800);
-$age_days = (TIMENOW - (int)$Result['added']) / 86400;
-foreach (OLD_TORRENT_INTERVALS as $days => $seconds) {
-    if ($age_days >= $days) { $real_interval = max($real_interval, $seconds); break; }
-}
+
 
 // Функция записи в cheat_attempts
 $write_cheat = function(string $reason, string $detail, string $severity = 'high') use ($db, $Result, $Tid, $ip, $agent): void {
@@ -504,17 +516,6 @@ if (($checkip ?? '') === 'yes' && ($Result['regip'] ?? '') !== $ip
     stop($l['invalidip']);
 }
 
-if (($bannedclientdetect ?? '') === 'yes') {
-    $accept     = $_SERVER['HTTP_ACCEPT']          ?? '';
-    $connection = $_SERVER['HTTP_CONNECTION']      ?? '';
-    $encoding   = $_SERVER['HTTP_ACCEPT_ENCODING'] ?? '';
-    $isBanned   =
-        $accept === 'text/html, */*' ||
-        ($connection === 'Close' && $encoding !== 'gzip, deflate') ||
-        ($accept === 'text/html, */*' && $encoding === 'identity') ||
-        !in_array(substr($peer_id, 0, 8), explode(',', $allowed_clients ?? ''), true);
-    if ($isBanned) stop($l['bannedclient']);
-}
 
 // ── Блокировка ────────────────────────────────────────────
 // Параллельные анонсы одного пользователя по одному торренту идут строго по очереди,
@@ -753,7 +754,7 @@ if (preg_match('/^(A{8}|0{8}|test|fake)/i', $peer_id)) {
 }
 
 // Проверка 9: пустой User-Agent
-if (empty($agent) && ($bannedclientdetect ?? '') === 'yes') {
+if (empty($agent) && $clientMode !== 'off') {
     $write_cheat('empty_user_agent', 'No User-Agent header');
     stop($l['invalidagent']);
 }
@@ -1019,7 +1020,7 @@ if ($event === 'stopped' && $self) {
         if ($countResult === false) stop($l['sqlerror'] . ' PC2');
         $own_peers = (int)mysqli_fetch_row($countResult)[0];
         mysqli_stmt_close($stmt);
-        if ($own_peers >= MAX_PEERS_PER_USER) stop($l['qerror1']);
+        if ($own_peers >= $maxPeersPerUser) stop(str_replace(['{1}', '%1$s'], (string)$maxPeersPerUser, $l['maxpeers']));
 
         if ($seeder === 'no') {
             // Протухшие строки и тот же ip:port (перезапуск клиента) не считаем
@@ -1034,7 +1035,7 @@ if ($event === 'stopped' && $self) {
             if ($leechResult === false) stop($l['sqlerror'] . ' LC2');
             $own_leech = (int)mysqli_fetch_row($leechResult)[0];
             mysqli_stmt_close($stmt);
-            if ($own_leech >= MAX_LEECH_PER_USER) stop($l['maxleech']);
+            if ($own_leech >= $maxLeechPerUser) stop($l['maxleech']);
         } else {
             // Сидер: нельзя сидировать один торрент несколькими клиентами с одного IP
             // (накрутка числа сидов / бонусов с одной машины). Протухшие строки игнорируем.

@@ -80,16 +80,15 @@ if ($action === 'want' && $mybb->request_method === 'post') {
     if (!$offer) { echo json_encode(['success' => false, 'error' => $lang->offers['err_not_found']]); exit(); }
     if ($offer['status'] !== 'open') { echo json_encode(['success' => false, 'error' => $lang->offers['err_closed']]); exit(); }
     if ($offer['user_id'] == $uid) { echo json_encode(['success' => false, 'error' => $lang->offers['err_own_offer']]); exit(); }
-    if ($db->num_rows($db->sql_query_prepared("SELECT id FROM offer_votes WHERE offer_id = ? AND user_id = ?", [$oid, $uid]))) {
+    // UNIQUE (offer_id, user_id): of two simultaneous clicks only one row goes in,
+    // so the counter can't grow twice (same as the vote in requests.php)
+    $db->sql_query_prepared(
+        "INSERT IGNORE INTO offer_votes (offer_id, user_id, created_at) VALUES (?, ?, ?)",
+        [$oid, $uid, TIMENOW]
+    );
+    if ((int)$db->insert_id() <= 0) {
         echo json_encode(['success' => false, 'error' => $lang->offers['err_already_requested']]); exit();
     }
-    $vote_data = ['offer_id' => $oid, 'user_id' => $uid, 'created_at' => TIMENOW];
-    $columns      = array_keys($vote_data);
-    $placeholders = implode(', ', array_fill(0, count($columns), '?'));
-    $db->sql_query_prepared(
-        "INSERT INTO offer_votes (" . implode(', ', $columns) . ") VALUES ({$placeholders})",
-        array_values($vote_data)
-    );
     $db->sql_query_prepared("UPDATE offers SET requests = requests + 1, updated_at = ? WHERE id = ?", [TIMENOW, $oid]);
     $new_count = (int)$db->fetch_field($db->sql_query_prepared("SELECT requests FROM offers WHERE id = ?", [$oid]), 'requests');
     echo json_encode(['success' => true, 'requests' => $new_count]);
@@ -178,15 +177,28 @@ if ($action === 'upload' && $mybb->request_method === 'post') {
     if (!$offer || ($offer['user_id'] != $CURUSER['id'] && !$is_mod)) stderr($lang->offers['err_no_permission']);
     if ($offer['status'] !== 'open') stderr($lang->offers['err_closed']);
     $torrent_id = $mybb->get_input('torrent_id', MyBB::INPUT_INT);
-    if (!$torrent_id || !$db->num_rows($db->sql_query_prepared("SELECT id FROM torrents WHERE id = ?", [$torrent_id]))) {
+    $tRow = $torrent_id ? $db->fetch_array($db->sql_query_prepared("SELECT id, owner FROM torrents WHERE id = ?", [$torrent_id])) : null;
+    if (!$tRow) {
         $_SESSION['flash'] = ['msg' => ags_fmt($lang->offers['flash_torrent_missing'], $torrent_id), 'type' => 'danger'];
         header('Location: offers.php?action=view&oid=' . $oid);
         exit();
     }
+    // Only the author's own torrent (staff: any). Before, any torrent ID was accepted,
+    // and everyone who asked got a PM pointing to somebody else's upload.
+    if ((int)$tRow['owner'] !== (int)$offer['user_id'] && !$is_mod) {
+        $_SESSION['flash'] = ['msg' => ($lang->offers['err_not_own_torrent'] ?? 'You can only mark the offer with your own torrent.'), 'type' => 'danger'];
+        header('Location: offers.php?action=view&oid=' . $oid);
+        exit();
+    }
+    // AND status = 'open': a double submit doesn't send the PMs twice
     $db->sql_query_prepared(
-        "UPDATE offers SET status = ?, torrent_id = ?, uploaded_at = ?, updated_at = ? WHERE id = ?",
+        "UPDATE offers SET status = ?, torrent_id = ?, uploaded_at = ?, updated_at = ? WHERE id = ? AND status = 'open'",
         ['uploaded', $torrent_id, TIMENOW, TIMENOW, $oid]
     );
+    if ((int)$db->affected_rows() !== 1) {
+        header('Location: offers.php?action=view&oid=' . $oid);
+        exit();
+    }
     require_once INC_PATH . '/functions_pm.php';
 
     // Скобки в названии ломают [b]...[/b] / [url=...]...[/url]
@@ -232,7 +244,8 @@ if ($action === 'cancel' && $mybb->request_method === 'post') {
     if (!verify_post_check($mybb->get_input('my_post_key'))) stderr($lang->offers['err_post_key']);
     $offer = $db->fetch_array($db->sql_query_prepared("SELECT user_id, status FROM offers WHERE id = ?", [$oid]));
     if (!$offer || ($offer['user_id'] != $CURUSER['id'] && !$is_mod)) stderr($lang->offers['err_no_permission']);
-    $db->sql_query_prepared("UPDATE offers SET status = ?, updated_at = ? WHERE id = ?", ['cancelled', TIMENOW, $oid]);
+    // Only an open offer: an uploaded one keeps its status and torrent link
+    $db->sql_query_prepared("UPDATE offers SET status = ?, updated_at = ? WHERE id = ? AND status = 'open'", ['cancelled', TIMENOW, $oid]);
     $_SESSION['flash'] = ['msg' => $lang->offers['flash_cancelled'], 'type' => 'info'];
     header('Location: offers.php');
     exit();

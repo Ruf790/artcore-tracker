@@ -9,6 +9,32 @@ require_once 'global.php';
 // Max .torrent size in MB — the same limit is passed to upload_torrent.js (maxTorrentMb)
 const UPLOAD_MAX_TORRENT_MB = 5;
 
+/** "200M" / "1G" / "512K" from php.ini → bytes (0 = no limit) */
+function ags_ini_bytes(string $v): int
+{
+    $v = trim($v);
+    if ($v === '') return 0;
+    $n = (int)$v;
+    return match (strtoupper(substr($v, -1))) {
+        'G' => $n * 1024 ** 3,
+        'M' => $n * 1024 ** 2,
+        'K' => $n * 1024,
+        default => $n,
+    };
+}
+
+// Upload limits of THIS server, read from its own php.ini, so the check fits any install.
+// Printed for upload_torrent.js, which checks the chosen files before sending:
+//   maxRequestBytes — the whole form (post_max_size minus 2 MB for the other fields), 0 = no limit
+//   maxFileBytes    — one file (upload_max_filesize)
+//   maxFileCount    — files in one form (max_file_uploads: PHP silently DROPS the rest)
+// A front proxy (nginx client_max_body_size) can be stricter; PHP can't see it — then the
+// browser gets HTTP 413, and upload_torrent.js shows a readable message for it.
+$uploadPostMax         = ags_ini_bytes((string)ini_get('post_max_size'));
+$uploadMaxRequestBytes = $uploadPostMax > 0 ? max(0, $uploadPostMax - 2 * 1024 * 1024) : 0;
+$uploadMaxFileBytes    = ags_ini_bytes((string)ini_get('upload_max_filesize'));
+$uploadMaxFileCount    = (int)ini_get('max_file_uploads');
+
 // Lang is needed already by the AJAX handlers below (they run before the page code)
 $lang->load('upload');
 
@@ -23,6 +49,13 @@ $ue = static function (string $key, string $fallback, string|int ...$args) use (
 };
 
 
+/** Чей это passkey — для журнала. Сам ключ в лог не пишем: это секрет другого аккаунта. */
+$passkeyOwner = static function (string $passkey) use ($db): string {
+    $q   = $db->sql_query_prepared("SELECT id FROM users WHERE passkey = ? LIMIT 1", [$passkey]);
+    $row = $q ? $db->fetch_array($q) : null;
+    return $row ? 'user id ' . (int)$row['id'] : 'unknown';
+};
+
 if (empty($CURUSER['id'])) {
     if ($_SERVER['REQUEST_METHOD'] === 'POST' || isset($_GET['action'])) {
         header("Content-type: application/json; charset=utf-8");
@@ -33,6 +66,21 @@ if (empty($CURUSER['id'])) {
 }
 
 
+
+// The request was bigger than post_max_size: PHP threw away the whole body ($_POST and $_FILES
+// are empty), so without this check the user would get a false "Invalid security token".
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && empty($_POST) && empty($_FILES)
+    && $uploadPostMax > 0 && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > $uploadPostMax) {
+    header('Content-Type: application/json; charset=utf-8');
+    http_response_code(413);
+    echo json_encode(['success' => false, 'error' => $ue(
+        'err_request_too_large',
+        'The files are too large: {1} MB in total, the server accepts up to {2} MB at once. Remove some screenshots or make them smaller.',
+        (int)round((int)$_SERVER['CONTENT_LENGTH'] / 1048576),
+        (int)floor($uploadMaxRequestBytes / 1048576)
+    )], JSON_UNESCAPED_UNICODE);
+    exit;
+}
 
 require(INC_PATH . '/functions_category.php');
 require_once INC_PATH.'/datahandler.php';
@@ -316,14 +364,14 @@ if (isset($_GET['action']) && $_GET['action'] === 'check_passkey' && $_SERVER['R
         if ($fileAnnounce !== '') {
             $parsed = parse_url($fileAnnounce);
             parse_str($parsed['query'] ?? '', $qs);
-            $announcePasskey = $qs['passkey'] ?? '';
+            $announcePasskey = is_string($qs['passkey'] ?? null) ? $qs['passkey'] : '';
 
             if ($announcePasskey !== '' && $announcePasskey !== $CURUSER['passkey']) {
                 write_log(sprintf(
-                    'Security: user %s attempted to upload a torrent file (%s) containing a passkey belonging to another account. Foreign passkey: %s',
+                    'Security: user %s attempted to upload a torrent file (%s) containing a passkey belonging to another account. Passkey owner: %s',
                     '[URL=' . $BASEURL . '/' . get_profile_link($CURUSER['id']) . ']' . format_name($CURUSER['username'], $CURUSER['usergroup']) . '[/URL]',
                     htmlspecialchars_uni($_FILES['torrentFile']['name'] ?? 'unknown'),
-                    $announcePasskey
+                    $passkeyOwner($announcePasskey)
                 ));
 
                 echo json_encode(['valid' => false, 'error' => $lang->upload['error_wrong_passkey'] ?? 'This torrent contains a passkey that does not belong to your account.']);
@@ -438,6 +486,46 @@ if (!verify_post_check($mybb->get_input('my_post_key'))) {
 // ✅ Инициализируем массив ошибок СРАЗУ, до всех блоков с $errors[] =
 $errors = [];
 
+/** Ответ с ошибкой в JSON и выход. */
+$ags_fail = static function (string|array $msg, int $code = 400): never {
+    while (ob_get_level()) { ob_end_clean(); }
+    header('Content-Type: application/json; charset=utf-8');
+    http_response_code($code);
+    echo json_encode(['success' => false] + (is_array($msg) ? ['errors' => $msg] : ['error' => $msg]), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    exit;
+};
+
+// Временные файлы запроса. Всё, что к концу не переименовано в постоянное имя, удаляется —
+// при любом выходе (ошибка проверки, лишние скриншоты, исключение).
+$ags_tmp = new ArrayObject();
+register_shutdown_function(static function () use ($ags_tmp): void {
+    foreach ($ags_tmp as $f) {
+        if (is_file($f)) { @unlink($f); }
+    }
+});
+
+// Права на редактирование проверяем ДО любой работы с файлом раздачи:
+// раньше по чужому EditTorrentID скрипт успевал открыть и перезаписать чужой .torrent.
+$isEdit        = isset($_POST['EditTorrent']) && !empty($_POST['EditTorrentID']);
+$EditTorrentID = $isEdit ? (int)$_POST['EditTorrentID'] : 0;
+$oldTorrent    = null;
+if ($isEdit) {
+    $ownerCheck_q = $db->sql_query_prepared("SELECT owner, t_image, t_image2 FROM torrents WHERE id = ?", [$EditTorrentID]);
+    $oldTorrent   = $ownerCheck_q ? $db->fetch_array($ownerCheck_q) : null;
+    if (!$oldTorrent || (!$is_mod && (int)$CURUSER['id'] !== (int)$oldTorrent['owner'])) {
+        write_log(sprintf(
+            'Security: user %s attempted to edit torrent #%d without permission (not the owner, not a moderator). Actual owner id: %s',
+            '[URL=' . $BASEURL . '/' . get_profile_link($CURUSER['id']) . ']' . format_name($CURUSER['username'], $CURUSER['usergroup']) . '[/URL]',
+            $EditTorrentID,
+            $oldTorrent ? (string)$oldTorrent['owner'] : 'unknown (torrent not found)'
+        ));
+        $ags_fail($ue('no_permission_edit', 'You do not have permission to edit this torrent.'), 403);
+    }
+}
+
+// Нужно уже при записи «created by» в .torrent (раньше задавалось ниже, и ник анонима попадал в файл)
+$anonymous = (isset($_POST['anonymous']) && $_POST['anonymous'] === 'yes') ? 'yes' : 'no';
+
 
 
  // ← ЧИТАЕМ NFO СРАЗУ пока tmp файл ещё существует
@@ -507,6 +595,79 @@ function ags_own_poster_state(string $url, string $baseurl): string
 }
 
 
+/**
+ * Скачивание постера по ссылке. Раньше был голый file_get_contents(): FILTER_VALIDATE_URL
+ * пропускает file:///… и php://filter/…, а http-ссылка могла вести на 127.0.0.1 / локальную
+ * сеть (SSRF — сервер ходил по внутренним адресам от имени пользователя).
+ * fetch_remote_file() принимает только http/https на портах 80/443/8080 и отсекает адреса
+ * из «запрещённых» (настройки disallowed_remote_*). Если её нет — не скачиваем вообще.
+ */
+function ags_fetch_poster(string $url): string|false
+{
+    if (!preg_match('#^https?://#i', $url)) {
+        return false;
+    }
+    if (!function_exists('fetch_remote_file') && is_file(INC_PATH . '/functions_remote_connect.php')) {
+        include_once INC_PATH . '/functions_remote_connect.php';
+    }
+    if (function_exists('fetch_remote_file')) {
+        $data = fetch_remote_file($url, false);
+        return is_string($data) && $data !== '' ? $data : false;
+    }
+    error_log('upload.php: fetch_remote_file() is not available, remote images are disabled');
+    return false;
+}
+
+
+/** Переименование с заменой; на Windows rename() может не пройти — тогда копируем. */
+function ags_move_file(string $from, string $to): bool
+{
+    if (@rename($from, $to)) return true;
+    return is_file($from) && @copy($from, $to);
+}
+
+
+/**
+ * Картинка во временный файл: проверка содержимого + перекодировка («полиглоты»).
+ * Постоянный файл не трогаем, пока новая картинка не прошла все проверки.
+ * $source — данные картинки или, если $isUpload, путь tmp_name. Возвращает путь или null.
+ */
+function ags_temp_image(string $source, bool $isUpload, string $dir, ArrayObject $tmpFiles): ?string
+{
+    $extByType = [IMAGETYPE_JPEG => 'jpg', IMAGETYPE_PNG => 'png', IMAGETYPE_GIF => 'gif', IMAGETYPE_WEBP => 'webp'];
+
+    $base = (realpath($dir) ?: rtrim($dir, '/')) . '/tmp_' . bin2hex(random_bytes(16));
+    $raw  = $base . '.tmp';
+    $tmpFiles[] = $raw;
+
+    $saved = $isUpload ? @move_uploaded_file($source, $raw) : (@file_put_contents($raw, $source) === strlen($source));
+    if (!$saved) {
+        error_log('upload.php: cannot write ' . $raw);
+        return null;
+    }
+
+    $info = @getimagesize($raw);
+    $ext  = $info !== false ? ($extByType[$info[2]] ?? null) : null;
+    if ($ext === null) return null;
+
+    // Расширение нужно до перекодировки: Imagick выбирает формат по нему
+    $path = $base . '.' . $ext;
+    $tmpFiles[] = $path;
+    if (!@rename($raw, $path)) return null;
+
+    return recode_image_file($path, $info['mime']) !== false ? $path : null;
+}
+
+
+/** Удалить файл постера, только если ссылка ведёт на наш torrents/images/. */
+function ags_delete_own_poster(string $url, string $baseurl): void
+{
+    if ($url !== '' && ags_own_poster_state($url, $baseurl) === 'ok') {
+        @unlink(__DIR__ . '/torrents/images/' . basename((string)parse_url($url, PHP_URL_PATH)));
+    }
+}
+
+
 function saveFile($file, $targetDir, $allowedTypes)
 {
     if (!isset($file) || $file['error'] !== UPLOAD_ERR_OK) return false;
@@ -523,8 +684,18 @@ function saveFile($file, $targetDir, $allowedTypes)
     // Случайное имя на диске - чтобы одновременная загрузка двух файлов
     // с одинаковым исходным именем не перезаписала друг друга. Оригинальное
     // имя (для отображения/БД) сохраняется вызывающим кодом отдельно.
-    $ext = pathinfo($file['name'], PATHINFO_EXTENSION);
-    $ext = $ext !== '' ? '.' . preg_replace('/[^a-zA-Z0-9]/', '', $ext) : '';
+    // Расширение — ТОЛЬКО по реальному типу содержимого, не из имени файла:
+    // раньше «shot.php» с настоящей картинкой внутри сохранялся как ….php
+    // в torrents/screens/ (папка доступна из веба), а потом переименовывался в {id}_{n}.php.
+    $extByMime = [
+        'application/x-bittorrent' => 'torrent',
+        'image/jpeg' => 'jpg', 'image/jpg' => 'jpg', 'image/png' => 'png',
+        'image/gif'  => 'gif', 'image/webp' => 'webp', 'image/bmp' => 'bmp',
+    ];
+    $ext = isset($extByMime[$mime]) ? '.' . $extByMime[$mime] : '';
+    if ($ext === '') {
+        return false;
+    }
     $filename = bin2hex(random_bytes(16)) . $ext;
     $targetPath = rtrim($targetDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $filename;
 
@@ -541,7 +712,6 @@ function saveFile($file, $targetDir, $allowedTypes)
 
 
 // Upload .torrent file and extract info_hash
-$isEdit = isset($_POST['EditTorrent']) && !empty($_POST['EditTorrentID']);
 
 $torrentFile = $_FILES['torrentFile'] ?? null;
 
@@ -589,11 +759,11 @@ if (!$isEdit || ($torrentFile && $torrentFile['error'] === UPLOAD_ERR_OK))
         exit;
     }
     $torrentPath = $torrentDir . $torrentFilename;
+    $ags_tmp[]   = realpath($torrentPath) ?: $torrentPath;
 } 
 elseif ($isEdit) 
 {
     // Используем старый файл
-    $EditTorrentID = (int)$_POST['EditTorrentID'];
     $torrentFilename = $EditTorrentID . '.torrent';
     $torrentPath = $torrentDir . $torrentFilename;
 
@@ -609,7 +779,16 @@ elseif ($isEdit)
 
 
 // ✅ Загружаем объект
-$torrentObj = TorrentFile::load($torrentPath);
+try {
+    $torrentObj = TorrentFile::load($torrentPath);
+    $hasV1      = $torrentObj->v1() !== null;
+} catch (\Throwable $e) {
+    error_log('upload.php: cannot read torrent: ' . $e->getMessage());
+    $ags_fail($ue('torrent_file_invalid', 'Invalid or unsupported torrent file format.'));
+}
+if (!$hasV1) {
+    $ags_fail($ue('err_torrent_v2_only', 'This is a BitTorrent v2-only file. Please create a v1 or hybrid (v1+v2) torrent.'));
+}
 
 // ── Passkey & announce validation (server-side safety net; JS does this earlier too) ──
 // Модераторы освобождены от этой проверки ТОЛЬКО при редактировании уже
@@ -627,19 +806,21 @@ if (!($is_mod && $isEdit) && empty(trim($CURUSER['passkey'] ?? ''))) {
     exit;
 }
 
-if (!($is_mod && $isEdit)) {
+// Только для нового файла: в уже сохранённом .torrent может быть старый passkey владельца
+// (после смены ключа) — раньше он из-за этого не мог изменить даже описание.
+if ($newFileUploaded && !($is_mod && $isEdit)) {
     $fileAnnounce = (string)($torrentObj->getAnnounce() ?? '');
     if ($fileAnnounce !== '') {
         $parsed = parse_url($fileAnnounce);
         parse_str($parsed['query'] ?? '', $qs);
-        $announcePasskey = $qs['passkey'] ?? '';
+        $announcePasskey = is_string($qs['passkey'] ?? null) ? $qs['passkey'] : '';
 
         if ($announcePasskey !== '' && $announcePasskey !== $CURUSER['passkey']) {
             write_log(sprintf(
-                'Security: user %s submitted the upload form for a torrent (%s) containing a passkey belonging to another account, bypassing the client-side check. Foreign passkey: %s',
+                'Security: user %s submitted the upload form for a torrent (%s) containing a passkey belonging to another account, bypassing the client-side check. Passkey owner: %s',
                 '[URL=' . $BASEURL . '/' . get_profile_link($CURUSER['id']) . ']' . format_name($CURUSER['username'], $CURUSER['usergroup']) . '[/URL]',
-                htmlspecialchars_uni($torrentFilename ?? basename($torrentPath)),
-                $announcePasskey
+                htmlspecialchars_uni($originalTorrentFilename),
+                $passkeyOwner($announcePasskey)
             ));
 
             // Удаляем файл ТОЛЬКО если это временный, только что загруженный файл.
@@ -661,6 +842,8 @@ if (!($is_mod && $isEdit)) {
 // ✅ Генерируем новый announce URL
 $AnnounceURL = trim($announce_urls[0] . "?passkey=" . $CURUSER["passkey"]);
 
+$patchedTorrentPath = null; // раздача без нового файла: исправленная копия, заменит оригинал при сохранении
+try {
 if (isset($privatetrackerpatch) && $privatetrackerpatch === 'yes') 
 {
     // Читаем файл
@@ -687,8 +870,15 @@ if (isset($privatetrackerpatch) && $privatetrackerpatch === 'yes')
         // Перекодируем
         $newContent = \Arokettu\Bencode\Bencode::encode($bencode);
 
-        // Сохраняем файл
-        file_put_contents($torrentPath, $newContent);
+        // Сохраняем файл. Живой .torrent раздачи сразу не трогаем — правим копию
+        if (!$newFileUploaded) {
+            $patchedTorrentPath = (realpath($torrentDir) ?: $torrentDir) . '/tmp_' . bin2hex(random_bytes(16)) . '.torrent';
+            $ags_tmp[]   = $patchedTorrentPath;
+            $torrentPath = $patchedTorrentPath;
+        }
+        if (file_put_contents($torrentPath, $newContent) !== strlen($newContent)) {
+            throw new RuntimeException('cannot write ' . $torrentPath);
+        }
 
         // Перезагружаем объект
         $torrentObj = \Arokettu\Torrent\TorrentFile::load($torrentPath);
@@ -716,20 +906,17 @@ foreach ($files as $file)
     $size += $file->length;
 }
 
-// ✅ Проверка, изменился ли хеш
-$check_info_hash = $torrentObj->v1()->getInfoHash();
-if ($info_hash != $check_info_hash) {
-    $info_hash = $check_info_hash;
-    unset($check_info_hash);
-    $UpdateHash = true;
-    $Info_hash_changed = true;
+} catch (\Throwable $e) {
+    error_log('upload.php: cannot process torrent: ' . $e->getMessage());
+    $ags_fail($ue('torrent_file_invalid', 'Invalid or unsupported torrent file format.'));
 }
 
-
-
-
-
-
+// Дубликат: info_hash в базе уникальный, без проверки вместо JSON приходила страница ошибки SQL
+$dupQ = $db->sql_query_prepared("SELECT id, name FROM torrents WHERE info_hash = ? AND id <> ? LIMIT 1", [$info_hash, $EditTorrentID]);
+$dup  = $dupQ ? $db->fetch_array($dupQ) : null;
+if ($dup) {
+    $ags_fail($ue('duplicate_exists', 'A torrent with the same info_hash already exists:') . ' ' . $dup['name'] . ' (#' . (int)$dup['id'] . ')', 409);
+}
 
 
 // NFO: текст уже прочитан в $nfoContentRaw и сохраняется в torrents_nfo ниже.
@@ -743,13 +930,18 @@ $max_screenshots ??= (int)($usergroups['max_screenshots'] ?? 3);
 
 // Screenshots
 $screenshotFilenames = [];
-if (!empty($_FILES['screenshotsUpload']['tmp_name'][0])) 
+$existingShots = $isEdit ? (int)$db->fetch_field(
+    $db->sql_query_prepared("SELECT COUNT(*) as cnt FROM screenshots WHERE torrent_id = ?", [$EditTorrentID]),
+    'cnt'
+) : 0;
+// Смотрим на все имена, а не только на первый файл: если первый не загрузился, терялись остальные
+if (is_array($_FILES['screenshotsUpload']['name'] ?? null) && array_filter($_FILES['screenshotsUpload']['name'])) 
 {
     
-	$uploaded_count = count(array_filter($_FILES['screenshotsUpload']['tmp_name']));
+	$uploaded_count = count(array_filter($_FILES['screenshotsUpload']['name']));
 
-    if ($uploaded_count > $max_screenshots) {
-        $errors[] = $ue('err_screens_limit', 'Your group allows a maximum of {1} screenshots. You tried to upload {2}.', (int)$max_screenshots, (int)$uploaded_count);
+    if ($existingShots + $uploaded_count > $max_screenshots) {
+        $errors[] = $ue('err_screens_limit', 'Your group allows a maximum of {1} screenshots. You tried to upload {2}.', (int)$max_screenshots, $existingShots + $uploaded_count);
     } 
 	
 	
@@ -764,6 +956,9 @@ if (!empty($_FILES['screenshotsUpload']['tmp_name'][0]))
             'error' => $_FILES['screenshotsUpload']['error'][$index],
             'size' => $_FILES['screenshotsUpload']['size'][$index],
         ];
+        if ($file['error'] === UPLOAD_ERR_NO_FILE) {
+            continue;
+        }
         $filename = saveFile($file, $screenshotDir, ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp', 'image/bmp']);
         if ($filename) 
 		{
@@ -771,6 +966,7 @@ if (!empty($_FILES['screenshotsUpload']['tmp_name'][0]))
             // отдаёт mime наружу, поэтому определяем заново по уже
             // сохранённому файлу.
             $savedPath = rtrim($screenshotDir, '/') . '/' . $filename;
+            $ags_tmp[] = realpath($savedPath) ?: $savedPath;
             $shotInfo  = @getimagesize($savedPath);
             if ($shotInfo === false || recode_image_file($savedPath, $shotInfo['mime']) === false) {
                 // Раньше тут ничего не сообщалось - файл тихо удалялся,
@@ -787,6 +983,8 @@ if (!empty($_FILES['screenshotsUpload']['tmp_name'][0]))
             } else {
                 $screenshotFilenames[] = $filename;
             }
+        } else {
+            $errors[] = $ue('err_screen_bad_file', 'Screenshot "{1}": could not be processed (corrupted or unsupported image).', (string)$file['name']);
         }
     }
 	
@@ -847,6 +1045,87 @@ if ($category <= 0)
 
 
 
+// ── Картинки: скачиваем и проверяем ДО записи в базу ────────────────────────
+// Раньше торрент уже был сохранён, когда выяснялось, что постер битый: пользователь видел
+// ошибку, заливал ещё раз и упирался в дубликат. Теперь при ошибке не сохраняется ничего.
+$newPosters = []; // номер => путь временного файла
+foreach ([1 => ['imagesUpload', 'imageUrl', 't_image'], 2 => ['imagesUpload2', 'imageUrl2', 't_image2']] as $slot => [$fileKey, $urlKey, $column]) {
+    $posterFile = $_FILES[$fileKey] ?? null;
+    $posterUrl  = is_string($_POST[$urlKey] ?? null) ? trim($_POST[$urlKey]) : '';
+    $isExternal = $posterUrl !== '' && ags_own_poster_state($posterUrl, $BASEURL) === 'external';
+    $hasFile    = is_array($posterFile) && is_string($posterFile['name']) && $posterFile['error'] !== UPLOAD_ERR_NO_FILE;
+
+    // Есть и файл, и внешняя ссылка — решает переключатель «Ссылка / Файл»
+    if ($hasFile && !($isExternal && ($_POST['uploadType' . $slot] ?? '') === 'url')) {
+        $tmpPoster = $posterFile['error'] === UPLOAD_ERR_OK
+            ? ags_temp_image($posterFile['tmp_name'], true, $imageDir, $ags_tmp)
+            : null;
+        if ($tmpPoster === null) {
+            $errors[] = $ue('err_image_file_bad', 'Image {1}: the file was not uploaded or is not a valid JPG, PNG, GIF or WebP image.', $slot);
+        } else {
+            $newPosters[$slot] = $tmpPoster;
+        }
+        continue;
+    }
+
+    if (!$isExternal) {
+        continue;
+    }
+
+    $posterError = null;
+    if (!filter_var($posterUrl, FILTER_VALIDATE_URL) || !preg_match('#^https?://.+\.(jpg|jpeg|png|gif|webp)$#i', $posterUrl)) {
+        $posterError = $ue('err_image_url', 'Image {1}: invalid link (it must end in .jpg, .png, .gif or .webp).', $slot);
+    } elseif (($posterData = ags_fetch_poster($posterUrl)) === false) {
+        $posterError = $ue('err_image_download', 'Image {1}: could not be downloaded.', $slot);
+    } elseif (($tmpPoster = ags_temp_image($posterData, false, $imageDir, $ags_tmp)) === null) {
+        $posterError = $ue('err_image_not_valid', 'Image {1}: the link does not point to a valid image.', $slot);
+    } else {
+        $newPosters[$slot] = $tmpPoster;
+    }
+    // Старая внешняя ссылка, которая уже была в базе, не должна мешать править описание
+    if ($posterError !== null && $posterUrl !== trim((string)($oldTorrent[$column] ?? ''))) {
+        $errors[] = $posterError;
+    }
+}
+
+// Скриншоты по ссылкам: дальше идут вместе с загруженными файлами
+if (!$errors && !empty($_POST['screenshot_urls']) && is_array($_POST['screenshot_urls'])) {
+    $slotsLeft = max(0, $max_screenshots - $existingShots - count($screenshotFilenames));
+
+    foreach ($_POST['screenshot_urls'] as $rawUrl) {
+        if ($slotsLeft <= 0) break;
+
+        $rawUrl = is_string($rawUrl) ? trim($rawUrl) : '';
+        if (!filter_var($rawUrl, FILTER_VALIDATE_URL)) {
+            $errors[] = $ue('err_shot_url_invalid', 'Screenshot link "{1}": not a valid URL.', $rawUrl);
+            continue;
+        }
+        if (!preg_match('/\.(jpg|jpeg|png|gif|webp)(\?.*)?$/i', $rawUrl)) {
+            $errors[] = $ue('err_shot_url_ext', 'Screenshot link "{1}": must end in .jpg/.jpeg/.png/.gif/.webp (gallery page links are not supported — use the direct image link).', $rawUrl);
+            continue;
+        }
+        $shotData = ags_fetch_poster($rawUrl);
+        if ($shotData === false) {
+            $errors[] = $ue('err_shot_url_download', 'Screenshot link "{1}": could not be downloaded.', $rawUrl);
+            continue;
+        }
+        $tmpShot = ags_temp_image($shotData, false, $screenshotDir, $ags_tmp);
+        if ($tmpShot === null) {
+            $shotMime = (new finfo(FILEINFO_MIME_TYPE))->buffer($shotData);
+            $errors[] = $ue('err_shot_url_not_image', 'Screenshot link "{1}": the downloaded file is not an image ({2}). If this is a gallery page link, use the direct image link.', $rawUrl, (string)($shotMime ?: 'unknown'));
+            continue;
+        }
+        $screenshotFilenames[] = basename($tmpShot);
+        $slotsLeft--;
+    }
+}
+
+if ($errors) {
+    $ags_fail($errors);
+}
+// ── Дальше только сохранение ────────────────────────────────────────────────
+
+
 // IMDb URL handling
 $t_link = trim($_POST['imdbUrl'] ?? '');
 $Genre = '';
@@ -891,6 +1170,12 @@ $free = (isset($_POST['free']) && $_POST['free'] === 'yes') ? 'yes' : 'no';
 $silver = (isset($_POST['silver']) && $_POST['silver'] === 'yes') ? 'yes' : 'no';
 $doubleUpload = (isset($_POST['doubleupload']) && $_POST['doubleupload'] === 'yes') ? 'yes' : 'no';
 $thirtypercent = (isset($_POST['thirtypercent']) && $_POST['thirtypercent'] === 'yes') ? 'yes' : 'no';
+
+// Free / Silver / 2x / 30% are staff-only. A regular uploader's checkboxes are ignored:
+// a new torrent then goes through the usual random / large-size promo below.
+if (!$is_mod) {
+    $free = $silver = $doubleUpload = $thirtypercent = 'no';
+}
 
 
 
@@ -964,20 +1249,18 @@ $allowComments = (!isset($_POST['allowcomments']) || $_POST['allowcomments'] !==
 
 $sticky = (isset($_POST['sticky']) && $_POST['sticky'] === 'yes') ? 'yes' : 'no';
 $isNuked = (isset($_POST['isnuked']) && $_POST['isnuked'] === 'yes') ? 'yes' : 'no';
+// Sticky and Nuked: staff only
+if (!$is_mod) {
+    $sticky = $isNuked = 'no';
+}
 
 // Only set reason if nuked = 'yes', otherwise empty string
 $nukeReason = ($isNuked === 'yes' && !empty($_POST['WhyNuked'])) ? trim($_POST['WhyNuked']) : '';
 
 
-$anonymous = (isset($_POST['anonymous']) && $_POST['anonymous'] === 'yes') ? 'yes' : 'no';
-
-
 $request = (isset($_POST['request']) && $_POST['request'] === 'yes') ? 'yes' : 'no';
 
 
-
-// Определяем, редактируем ли мы торрент
-$isEdit = isset($_POST['EditTorrent']) && !empty($_POST['EditTorrentID']);
 
 
 // Store metadata (Example: Save to DB or log)
@@ -1035,24 +1318,17 @@ if ($torrentFilename)
 
     if ($isEdit) 
 	{
-        $EditTorrentID = (int)$_POST['EditTorrentID'];
+        // The owner (not staff) edits only the description: Free / Silver / 2x / 30% / Sticky / Nuked
+        // set by staff or by the random promo stay as they are
+        if (!$is_mod) {
+            unset($metadata['free'], $metadata['silver'], $metadata['doubleupload'], $metadata['thirtypercent'],
+                  $metadata['sticky'], $metadata['isnuked'], $metadata['WhyNuked']);
+        }
 
-        // Проверка владельца: сохранять может только владелец торрента или модератор.
-        // Никогда не доверяем данным из POST для этой проверки - берём владельца
-        // напрямую из базы.
-        $ownerCheck_q = $db->sql_query_prepared("SELECT owner FROM torrents WHERE id = ?", [$EditTorrentID]);
-        $ownerCheck = $ownerCheck_q ? $db->fetch_array($ownerCheck_q) : null;
-        if (!$ownerCheck || (!$is_mod && (int)$CURUSER['id'] !== (int)$ownerCheck['owner'])) {
-            write_log(sprintf(
-                'Security: user %s attempted to edit torrent #%d without permission (not the owner, not a moderator). Actual owner id: %s',
-                '[URL=' . $BASEURL . '/' . get_profile_link($CURUSER['id']) . ']' . format_name($CURUSER['username'], $CURUSER['usergroup']) . '[/URL]',
-                $EditTorrentID,
-                $ownerCheck ? (string)$ownerCheck['owner'] : 'unknown (torrent not found)'
-            ));
-
-            http_response_code(403);
-            echo json_encode(["success" => false, "error" => $ue('no_permission_edit', 'You do not have permission to edit this torrent.')]);
-            exit;
+        // Сначала файл: если он не заменился, в базе ничего не меняем
+        $newTorrentPath = $newFileUploaded ? $torrentPath : $patchedTorrentPath;
+        if ($newTorrentPath !== null && !ags_move_file($newTorrentPath, $torrentDir . $EditTorrentID . '.torrent')) {
+            $ags_fail($ue('torrent_rename_error', 'Failed to rename the torrent file.'), 500);
         }
 
         // Update database entry
@@ -1064,69 +1340,38 @@ if ($torrentFilename)
 		
 		
 		
-        if (!empty($_POST['file_ids'])) 
+        if (!empty($_POST['file_ids']) && is_array($_POST['file_ids'])) 
 		{
-             $file_ids = array_map('intval', $_POST['file_ids']); // защита
+             $file_ids = array_values(array_filter(array_map('intval', $_POST['file_ids']), fn($i) => $i > 0));
 
              if (!empty($file_ids)) 
 		     {
+                 // Только свои файлы: иначе подставленные чужие id перепривязывали картинки других пользователей к этой раздаче
                  $ph = implode(',', array_fill(0, count($file_ids), '?'));
-                 $db->sql_query_prepared("UPDATE comment_files SET torrent_id = ? WHERE id IN ({$ph})", [$NewTID, ...$file_ids]);
+                 $db->sql_query_prepared("UPDATE comment_files SET torrent_id = ? WHERE id IN ({$ph}) AND user_id = ?", [$NewTID, ...$file_ids, (int)$CURUSER['id']]);
              }
         }
 		
 		
 		
 		
-		write_log( sprintf($lang->upload['editedtorrent'], '[URL='.$BASEURL."/".get_torrent_link($EditTorrentID).']<font color=red>' . $torrentName . '</font>[/URL]', '[URL='.$BASEURL . '/'.get_profile_link($CURUSER['id']).']' . format_name($CURUSER['username'],$CURUSER['usergroup']) . '[/URL]'));
+		write_log( sprintf($lang->upload['editedtorrent'], '[URL='.$BASEURL."/".get_torrent_link($EditTorrentID).']<font color=red>' . htmlspecialchars_uni($torrentName) . '</font>[/URL]', '[URL='.$BASEURL . '/'.get_profile_link($CURUSER['id']).']' . format_name($CURUSER['username'],$CURUSER['usergroup']) . '[/URL]'));
 		
 		
 
   
-		// Delete old torrent file to replace with new one
-        if ($newFileUploaded) 
-		{
-           $oldTorrentFile = $torrentDir . $NewTID . '.torrent';
-           if (is_file($oldTorrentFile)) 
-		   {
-              @unlink($oldTorrentFile);
-           }
-        }
-		
-		
-		
 		// 2. Очистить изображения, если нужно
         $UpdateSet = [];
 
-       if (empty($_POST['imageUrl']) && empty($_FILES['imagesUpload']['tmp_name'])) 
+       if (empty($_POST['imageUrl']) && !isset($newPosters[1])) 
 	   {
-           $row_q = $db->sql_query_prepared("SELECT t_image FROM torrents WHERE id = ?", [$NewTID]);
-           $row = $row_q ? $db->fetch_array($row_q) : null;
-           if (!empty($row['t_image'])) 
-		   {
-              $imgPath = parse_url($row['t_image'], PHP_URL_PATH);
-              $fullPath = $_SERVER['DOCUMENT_ROOT'] . $imgPath;
-              if (is_file($fullPath)) 
-			  {
-                  @unlink($fullPath);
-              }
-           }
+           ags_delete_own_poster((string)$oldTorrent['t_image'], $BASEURL);
            $UpdateSet['t_image'] = '';
        }
 
-       if (empty($_POST['imageUrl2']) && empty($_FILES['imagesUpload2']['tmp_name'])) 
+       if (empty($_POST['imageUrl2']) && !isset($newPosters[2])) 
 	   {
-           $row_q = $db->sql_query_prepared("SELECT t_image2 FROM torrents WHERE id = ?", [$NewTID]);
-           $row = $row_q ? $db->fetch_array($row_q) : null;
-           if (!empty($row['t_image2'])) 
-		   {
-              $imgPath2 = parse_url($row['t_image2'], PHP_URL_PATH);
-              $fullPath2 = $_SERVER['DOCUMENT_ROOT'] . $imgPath2;
-              if (is_file($fullPath2)) 
-			  {
-                  @unlink($fullPath2);
-              }
-           }
+           ags_delete_own_poster((string)$oldTorrent['t_image2'], $BASEURL);
            $UpdateSet['t_image2'] = '';
         }
 
@@ -1151,17 +1396,23 @@ if ($torrentFilename)
             "INSERT INTO torrents (`" . implode('`,`', $columns) . "`) VALUES ({$placeholders})",
             array_values($metadata)
         );
-        $NewTID = $db->insert_id();
+        $NewTID = (int)$db->insert_id();
+
+        // Файл — сразу после записи, до уведомлений, чата и бонусов
+        if (!ags_move_file($torrentPath, $torrentDir . $NewTID . '.torrent')) {
+            $db->sql_query_prepared("DELETE FROM torrents WHERE id = ?", [$NewTID]);
+            $ags_fail($ue('torrent_rename_error', 'Failed to rename the torrent file.'), 500);
+        }
 		
-		// Привязываем загруженные файлы к этому комментарию
-        if (!empty($_POST['file_ids'])) 
+		// Привязываем загруженные файлы к этой раздаче (только свои файлы пользователя)
+        if (!empty($_POST['file_ids']) && is_array($_POST['file_ids'])) 
 		{
-             $file_ids = array_map('intval', $_POST['file_ids']); // защита
+             $file_ids = array_values(array_filter(array_map('intval', $_POST['file_ids']), fn($i) => $i > 0));
 
              if (!empty($file_ids)) 
 		     {
                  $ph = implode(',', array_fill(0, count($file_ids), '?'));
-                 $db->sql_query_prepared("UPDATE comment_files SET torrent_id = ? WHERE id IN ({$ph})", [$NewTID, ...$file_ids]);
+                 $db->sql_query_prepared("UPDATE comment_files SET torrent_id = ? WHERE id IN ({$ph}) AND user_id = ?", [$NewTID, ...$file_ids, (int)$CURUSER['id']]);
              }
         }
 		
@@ -1170,7 +1421,7 @@ if ($torrentFilename)
 		
 		
 		// Now log the upload event
-        write_log(sprintf($lang->upload['newtorrent'],'[URL=' . $BASEURL . "/" . get_torrent_link($NewTID) . ']<font color=red>' . $torrentName . '</font>[/URL]','[URL=' . $BASEURL . '/' . get_profile_link($CURUSER['id']) . ']' . format_name($CURUSER['username'], $CURUSER['usergroup']) . '[/URL]'));
+        write_log(sprintf($lang->upload['newtorrent'],'[URL=' . $BASEURL . "/" . get_torrent_link($NewTID) . ']<font color=red>' . htmlspecialchars_uni($torrentName) . '</font>[/URL]','[URL=' . $BASEURL . '/' . get_profile_link($CURUSER['id']) . ']' . format_name($CURUSER['username'], $CURUSER['usergroup']) . '[/URL]'));
        
 		
 		notify_upload_subscribers((int)$category, $NewTID, $torrentName);
@@ -1242,15 +1493,20 @@ if (!empty($screenshotFilenames))
 
     foreach ($screenshotFilenames as $originalFilename) 
     {
-        $ext = pathinfo($originalFilename, PATHINFO_EXTENSION);
+        $ext = strtolower(pathinfo($originalFilename, PATHINFO_EXTENSION));
+        if (!in_array($ext, ['jpg', 'png', 'gif', 'webp', 'bmp'], true)) {
+            @unlink($screenshotDir . '/' . $originalFilename);
+            continue;
+        }
         $newFilename = "{$NewTID}_{$count}." . $ext;
 
         $oldFilePath = $screenshotDir . '/' . $originalFilename;
         $newFilePath = $screenshotDir . '/' . $newFilename;
 
-        if (file_exists($oldFilePath)) 
-		{
-            rename($oldFilePath, $newFilePath);
+        // Нет файла — нет и записи в базе
+        if (!ags_move_file($oldFilePath, $newFilePath)) {
+            error_log("upload.php: cannot move screenshot {$oldFilePath} to {$newFilePath}");
+            continue;
         }
 
 		
@@ -1272,160 +1528,23 @@ if (!empty($screenshotFilenames))
 
 
 
-// Rename the torrent file using NewTID
-$originalTorrentPath = $torrentDir . $torrentFilename;
-$finalTorrentFilename = $NewTID . '.torrent';
-$finalTorrentPath = $torrentDir . $finalTorrentFilename;
+// Постеры уже проверены и перекодированы — осталось поставить их на место
+foreach ($newPosters as $slot => $tmpPoster) {
+    $column     = $slot === 1 ? 't_image' : 't_image2';
+    $posterName = $NewTID . ($slot === 1 ? '' : '_2') . '.' . pathinfo($tmpPoster, PATHINFO_EXTENSION);
 
-if (($newFileUploaded || !$isEdit) && $torrentFilename && file_exists($originalTorrentPath)) 
-{
-    if (!rename($originalTorrentPath, $finalTorrentPath)) 
-	{
-        http_response_code(500);
-        echo json_encode(["success" => false, "error" => $ue('torrent_rename_error', 'Failed to rename the torrent file.')]);
-        exit;
+    if (!ags_move_file($tmpPoster, rtrim($imageDir, '/') . '/' . $posterName)) {
+        error_log("upload.php: cannot move poster {$tmpPoster} to {$posterName}");
+        continue;
+    }
+    $db->sql_query_prepared("UPDATE torrents SET {$column} = ? WHERE id = ?", [$BASEURL . '/torrents/images/' . $posterName, $NewTID]);
+
+    // Был 5.jpg, стал 5.png — старый файл больше не нужен
+    $oldPoster = (string)($oldTorrent[$column] ?? '');
+    if ($oldPoster !== '' && basename((string)parse_url($oldPoster, PHP_URL_PATH)) !== $posterName) {
+        ags_delete_own_poster($oldPoster, $BASEURL);
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-// Optional image
-// Общая карта расширений — используется и для основной, и для второй картинки
-$extByType = [
-    IMAGETYPE_JPEG => 'jpg',
-    IMAGETYPE_PNG  => 'png',
-    IMAGETYPE_GIF  => 'gif',
-    IMAGETYPE_WEBP => 'webp',
-];
-
-// Optional image
-$imageFilename = null;
-if (!empty($_FILES['imagesUpload']['tmp_name'])) 
-{
-    $imageFile = $_FILES['imagesUpload'];
-
-    // Не доверяем $imageFile['type'] (заголовок от браузера, легко подделать) -
-    // проверяем реальное содержимое файла через getimagesize().
-    $imageInfo = ($imageFile['error'] === 0) ? @getimagesize($imageFile['tmp_name']) : false;
-
-    if ($imageInfo !== false) 
-    {
-        $ext = $extByType[$imageInfo[2]] ?? null;
-
-        if ($ext !== null) 
-        {
-            // Define the new image filename using $id
-            $imageFilename = $NewTID . '.' . $ext;
-            $targetPath = rtrim($imageDir, '/') . '/' . $imageFilename;
-
-            // Optional: remove existing file if present
-            if (file_exists($targetPath)) {
-                @unlink($targetPath);
-            }
-
-            // Move uploaded file to new location with new name
-            if (move_uploaded_file($imageFile['tmp_name'], $targetPath)) 
-            {
-                // Перекодирование — защита от "полиглот"-файлов. Сама
-                // recode_image_file() отличает анимированные GIF (Imagick,
-                // с сохранением анимации) от статичных (обычный путь GD).
-                if (recode_image_file($targetPath, $imageInfo['mime']) === false) {
-                    @unlink($targetPath);
-                    $imageFilename = null;
-                } else {
-                $NewImageURL = 'torrents/images/' . $NewTID . '.' . $ext;
-				
-				$db->sql_query_prepared("UPDATE torrents SET t_image = ? WHERE id = ?", [$BASEURL . '/' . $NewImageURL, $NewTID]);
-				
-                }
-            } 
-            else 
-            {
-                // Handle error: unable to move uploaded file
-                $imageFilename = null;
-            }
-        }
-    }
-}
-
-
-
-
-
-
-
-
-
-
-// Optional image 2
-$imageFilename2 = null;
-if (!empty($_FILES['imagesUpload2']['tmp_name'])) 
-{
-    $imageFile = $_FILES['imagesUpload2'];
-
-    $imageInfo = ($imageFile['error'] === 0) ? @getimagesize($imageFile['tmp_name']) : false;
-
-    if ($imageInfo !== false) 
-    {
-        $ext = $extByType[$imageInfo[2]] ?? null;
-
-        if ($ext !== null) 
-        {
-            // Define the new image filename using $id
-            $imageFilename2 = $NewTID . '_2.' . $ext;
-			
-			
-			
-            $targetPath = rtrim($imageDir, '/') . '/' . $imageFilename2;
-
-            // Optional: remove existing file if present
-            if (file_exists($targetPath)) {
-                @unlink($targetPath);
-            }
-
-            // Move uploaded file to new location with new name
-            if (move_uploaded_file($imageFile['tmp_name'], $targetPath)) 
-            {
-                // Перекодирование — защита от "полиглот"-файлов.
-                if (recode_image_file($targetPath, $imageInfo['mime']) === false) {
-                    @unlink($targetPath);
-                    $imageFilename2 = null;
-                } else {
-				$NewImageURL2 = 'torrents/images/' . $NewTID . '_2.' . $ext;
-				
-				$db->sql_query_prepared("UPDATE torrents SET t_image2 = ? WHERE id = ?", [$BASEURL . '/' . $NewImageURL2, $NewTID]);
-				
-                }
-				
-			
-            } 
-            else 
-            {
-                // Handle error: unable to move uploaded file
-                $imageFilename2 = null;
-            }
-        }
-    }
-}
-
-
-
-
-
-
-
-
 
 
 // Свой постер (при редактировании поле заполнено текущим t_image):
@@ -1439,54 +1558,6 @@ if ($posterState1 === 'missing') {
     $db->sql_query_prepared("UPDATE torrents SET t_image = '' WHERE id = ? AND t_image = ?", [$NewTID, trim((string)$_POST['imageUrl'])]);
 }
 
-// === IMAGE FROM URL 1 ===
-if (!empty($_POST['imageUrl']) && $posterState1 === 'external') 
-{
-    $imageUrl = filter_var($_POST['imageUrl'], FILTER_VALIDATE_URL);
-
-    if ($imageUrl && preg_match('/\.(jpg|jpeg|png|gif|webp)$/i', $imageUrl)) 
-	{
-        $imageData = @file_get_contents($imageUrl);
-        if ($imageData !== false) 
-		{
-            $extension = pathinfo(parse_url($imageUrl, PHP_URL_PATH), PATHINFO_EXTENSION);
-            $extension = strtolower(in_array($extension, ['jpg','jpeg','png','gif','webp']) ? $extension : 'jpg');
-            $imageName = $NewTID . '.' . $extension;
-            $uploadPath = __DIR__ . "/torrents/images/" . $imageName;
-
-            if (@file_put_contents($uploadPath, $imageData)) 
-			{
-                // Проверка содержимого + перекодировка — защита от
-                // "полиглот"-файлов. Раньше файл, скачанный по URL,
-                // сохранялся напрямую без всякой проверки, что это
-                // реально изображение.
-                $realMime = (new finfo(FILEINFO_MIME_TYPE))->file($uploadPath);
-                $imgCheck = @getimagesize($uploadPath);
-                if ($imgCheck === false || !str_starts_with((string)$realMime, 'image/')
-                    || recode_image_file($uploadPath, $realMime) === false) {
-                    @unlink($uploadPath);
-                    $errors[] = $ue('err_image_not_valid', 'Image {1}: the link does not point to a valid image.', 1);
-                } else {
-                    $NewImageURL = 'torrents/images/' . $imageName;
-                    $db->sql_query_prepared("UPDATE torrents SET t_image = ? WHERE id = ?", [$BASEURL . '/' . $NewImageURL, $NewTID]);
-                }
-            } 
-			else 
-			{
-                $errors[] = $ue('err_image_save', 'Image {1}: could not be saved.', 1);
-            }
-        } 
-		else 
-		{
-            $errors[] = $ue('err_image_download', 'Image {1}: could not be downloaded.', 1);
-        }
-    } 
-	else 
-	{
-        $errors[] = $ue('err_image_url', 'Image {1}: invalid link (it must end in .jpg, .png, .gif or .webp).', 1);
-    }
-}
-
 // Свой постер (при редактировании поле заполнено текущим t_image2):
 // не скачиваем заново; если файла нет — чистим битую ссылку.
 $posterState2 = !empty($_POST['imageUrl2'])
@@ -1498,160 +1569,8 @@ if ($posterState2 === 'missing') {
     $db->sql_query_prepared("UPDATE torrents SET t_image2 = '' WHERE id = ? AND t_image2 = ?", [$NewTID, trim((string)$_POST['imageUrl2'])]);
 }
 
-// === IMAGE FROM URL 2 ===
-if (!empty($_POST['imageUrl2']) && $posterState2 === 'external') 
-{
-    $imageUrl2 = filter_var($_POST['imageUrl2'], FILTER_VALIDATE_URL);
-
-    if ($imageUrl2 && preg_match('/\.(jpg|jpeg|png|gif|webp)$/i', $imageUrl2)) 
-	{
-        $imageData2 = @file_get_contents($imageUrl2);
-        if ($imageData2 !== false) 
-		{
-            $extension2 = pathinfo(parse_url($imageUrl2, PHP_URL_PATH), PATHINFO_EXTENSION);
-            $extension2 = strtolower(in_array($extension2, ['jpg','jpeg','png','gif','webp']) ? $extension2 : 'jpg');
-            $imageName2 = $NewTID . '_2.' . $extension2;
-            $uploadPath2 = __DIR__ . "/torrents/images/" . $imageName2;
-
-            if (@file_put_contents($uploadPath2, $imageData2)) 
-			{
-                // Проверка содержимого + перекодировка — защита от
-                // "полиглот"-файлов.
-                $realMime2 = (new finfo(FILEINFO_MIME_TYPE))->file($uploadPath2);
-                $imgCheck2 = @getimagesize($uploadPath2);
-                if ($imgCheck2 === false || !str_starts_with((string)$realMime2, 'image/')
-                    || recode_image_file($uploadPath2, $realMime2) === false) {
-                    @unlink($uploadPath2);
-                    $errors[] = $ue('err_image_not_valid', 'Image {1}: the link does not point to a valid image.', 2);
-                } else {
-                    $NewImageURL2 = 'torrents/images/' . $imageName2;
-                    $db->sql_query_prepared("UPDATE torrents SET t_image2 = ? WHERE id = ?", [$BASEURL . '/' . $NewImageURL2, $NewTID]);
-                }
-            } 
-			else 
-			{
-                $errors[] = $ue('err_image_save', 'Image {1}: could not be saved.', 2);
-            }
-        } 
-		else 
-		{
-            $errors[] = $ue('err_image_download', 'Image {1}: could not be downloaded.', 2);
-        }
-    } 
-	else 
-	{
-        $errors[] = $ue('err_image_url', 'Image {1}: invalid link (it must end in .jpg, .png, .gif or .webp).', 2);
-    }
-}
-
-
 // Optional: log metadata
 //file_put_contents(__DIR__ . '/upload_log.json', json_encode($metadata, JSON_PRETTY_PRINT), FILE_APPEND);
-
-
-
-// Screenshot URLs (bulk URL upload)
-if (!empty($_POST['screenshot_urls']) && is_array($_POST['screenshot_urls'])) {
-
-    // Сколько уже есть у торрента и сколько ещё влезет
-    $dbExistingScreenshots = (int)$db->fetch_field(
-        $db->sql_query_prepared("SELECT COUNT(*) as cnt FROM screenshots WHERE torrent_id = ?", [$NewTID]),
-        'cnt'
-    );
-    $slotsLeft = max(0, $max_screenshots - $dbExistingScreenshots);
-
-    // ✅ Считаем стартовый номер ОДИН РАЗ до цикла,
-    // дальше просто инкрементим локально — вместо SELECT filename
-    // на каждой итерации.
-    $count = ($slotsLeft > 0) ? get_next_screenshot_number($NewTID, $db, 3) : 0;
-
-    // Include remote-connect один раз, а не на каждой итерации
-    $hasRemoteConnect = file_exists(INC_PATH . '/functions_remote_connect.php');
-    if ($hasRemoteConnect) {
-        include_once(INC_PATH . '/functions_remote_connect.php');
-    }
-
-    foreach ($_POST['screenshot_urls'] as $screenshotUrl) {
-        if ($slotsLeft <= 0) break;
-
-        $rawUrl = trim($screenshotUrl);
-        $screenshotUrl = filter_var($rawUrl, FILTER_VALIDATE_URL);
-        if (!$screenshotUrl) {
-            $errors[] = $ue('err_shot_url_invalid', 'Screenshot link "{1}": not a valid URL.', $rawUrl);
-            continue;
-        }
-	
-		
-        if (!preg_match('/\.(jpg|jpeg|png|gif|webp)(\?.*)?$/i', $screenshotUrl)) {
-            $errors[] = $ue('err_shot_url_ext', 'Screenshot link "{1}": must end in .jpg/.jpeg/.png/.gif/.webp (gallery page links are not supported — use the direct image link).', $rawUrl);
-            continue;
-        }
-
-        $ext = strtolower(pathinfo(parse_url($screenshotUrl, PHP_URL_PATH), PATHINFO_EXTENSION));
-        if (!in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp'])) {
-            $errors[] = $ue('err_shot_url_ext2', 'Screenshot link "{1}": unsupported file type.', $rawUrl);
-            continue;
-        }
-
-        // Скачивание
-        if ($hasRemoteConnect && function_exists('fetch_remote_file')) {
-            $imgData = fetch_remote_file($screenshotUrl, false);
-        } else {
-           
-            $refererHost = parse_url($screenshotUrl, PHP_URL_HOST);
-            $context = stream_context_create([
-                'http' => [
-                    'timeout'         => 10,
-                    'follow_location' => true,
-                    'user_agent'      => 'Mozilla/5.0',
-                    'header'          => $refererHost ? "Referer: https://{$refererHost}/\r\n" : '',
-                ]
-            ]);
-            $imgData = @file_get_contents($screenshotUrl, false, $context);
-
-        }
-
-        if (!$imgData) {
-            $errors[] = $ue('err_shot_url_download', 'Screenshot link "{1}": could not be downloaded.', $rawUrl);
-            continue;
-        }
-
-        $filename = $NewTID . '_' . $count . '.' . $ext;
-        $filePath = rtrim($screenshotDir, '/') . '/' . $filename;
-
-        if (@file_put_contents($filePath, $imgData)) {
-           
-            $realMimeShot = (new finfo(FILEINFO_MIME_TYPE))->file($filePath);
-            $imgCheckShot = @getimagesize($filePath);
-            if ($imgCheckShot === false || !str_starts_with((string)$realMimeShot, 'image/')
-                || recode_image_file($filePath, $realMimeShot) === false) {
-                @unlink($filePath);
-                $errors[] = $ue('err_shot_url_not_image', 'Screenshot link "{1}": the downloaded file is not an image ({2}). If this is a gallery page link, use the direct image link.', $rawUrl, (string)($realMimeShot ?: 'unknown'));
-                continue;
-            }
-
-            $insertOk = $db->sql_query_prepared(
-                "INSERT INTO screenshots (`torrent_id`,`filename`,`uploaded_at`) VALUES (?,?,?)",
-                [$NewTID, $filename, TIMENOW]
-            );
-
-            if (!$insertOk) {
-                @unlink($filePath);
-                error_log("upload.php: screenshot INSERT failed (URL), removed orphan file {$filePath}");
-                $errors[] = $ue('err_shot_url_db', 'Screenshot link "{1}": database error.', $rawUrl);
-                continue;
-            }
-
-            $count++;
-            $slotsLeft--;
-        }
-    }
-}
-
-
-
-
-
 
 
 
@@ -1732,12 +1651,6 @@ header('Content-Type: application/json; charset=utf-8');
 
 
 
-if (!empty($errors)) 
-{
-    http_response_code(400);
-    echo json_encode(["success" => false, "errors" => $errors]);
-} 
-else 
 {
     $response = [
         "success" => true,
@@ -1950,7 +1863,7 @@ if ($isEdit) {
     }
     ?>
     <script>const AGS_LANG = <?= json_encode($ags_lang, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;</script>
-    <script>var myPostKey = <?= json_encode($mybb->post_code) ?>; var maxTorrentMb = <?= (int)UPLOAD_MAX_TORRENT_MB ?>; var existingScreenshotsCount = <?= count($screenshots ?? []) ?>; var maxScreenshotsLimit = <?= (int)$max_screenshots ?>;</script>
+    <script>var myPostKey = <?= json_encode($mybb->post_code) ?>; var maxTorrentMb = <?= (int)UPLOAD_MAX_TORRENT_MB ?>; var maxRequestBytes = <?= (int)$uploadMaxRequestBytes ?>; var maxFileBytes = <?= (int)$uploadMaxFileBytes ?>; var maxFileCount = <?= (int)$uploadMaxFileCount ?>; var existingScreenshotsCount = <?= count($screenshots ?? []) ?>; var maxScreenshotsLimit = <?= (int)$max_screenshots ?>;</script>
 
     <!-- Скрытый контейнер для добавления file_ids -->
     <div id="fileIdsContainer"></div>
@@ -2567,18 +2480,28 @@ if ($isEdit) {
                     ['sticky',        'yes', $upFlag('sticky'),        'fa-thumbtack',     $lang->upload['sticky'],       $lang->upload['sticky_hint'], '#2563eb'],
                     ['isnuked',       'yes', $upFlag('isnuked'),       'fa-radiation',     $lang->upload['isnuked'],      $lang->upload['isnuked_hint'], '#dc2626'],
                 ];
-                foreach ($upOptions as [$optName, $optValue, $optOn, $optIcon, $optLabel, $optHint, $optColor]): ?>
-                    <label class="st-check form-switch up-opt" for="<?= $optName ?>" style="--o: <?= $optColor ?>">
-                        <input class="form-check-input" type="checkbox" role="switch" id="<?= $optName ?>" name="<?= $optName ?>" value="<?= $optValue ?>"<?= $optOn ? ' checked' : '' ?><?= $optName === 'isnuked' ? ' onclick="ShowHideField(\'nukereason\');"' : '' ?>>
+                // Staff-only switches: a regular uploader doesn't see them at all (the server ignores them anyway)
+                $upStaffOnly = ['free', 'silver', 'doubleupload', 'thirtypercent', 'sticky', 'isnuked'];
+                if (!$is_mod) {
+                    $upOptions = array_values(array_filter($upOptions, static fn(array $o): bool => !in_array($o[0], $upStaffOnly, true)));
+                }
+                foreach ($upOptions as [$optName, $optValue, $optOn, $optIcon, $optLabel, $optHint, $optColor]):
+                    $optLocked = false; ?>
+                    <label class="st-check form-switch up-opt" for="<?= $optName ?>" style="--o: <?= $optColor ?><?= $optLocked ? '; opacity: .55; cursor: not-allowed' : '' ?>"<?= $optLocked ? ' title="' . htmlspecialchars($lang->upload['staff_only'] ?? 'Staff only') . '"' : '' ?>>
+                        <input class="form-check-input" type="checkbox" role="switch" id="<?= $optName ?>" name="<?= $optName ?>" value="<?= $optValue ?>"<?= $optOn ? ' checked' : '' ?><?= $optLocked ? ' disabled' : '' ?><?= $optName === 'isnuked' ? ' onclick="ShowHideField(\'nukereason\');"' : '' ?>>
                         <span class="min-w-0">
-                            <span class="fw-semibold d-block up-opt__title"><i class="fa-solid <?= $optIcon ?> me-1"></i><?= $optLabel ?></span>
+                            <span class="fw-semibold d-block up-opt__title"><i class="fa-solid <?= $optIcon ?> me-1"></i><?= $optLabel ?><?= $optLocked ? ' <i class="fa-solid fa-lock ms-1 small"></i>' : '' ?></span>
                             <span class="st-meta d-block"><?= $optHint ?></span>
                         </span>
                     </label>
                 <?php endforeach; ?>
             </div>
 
-            <div class="mt-2" id="nukereason" style="<?= $upFlag('isnuked') ? '' : 'display:none;' ?>">
+            <?php if (!$is_mod): ?>
+                <!-- upload_torrent.js reads this switch on page load (ShowHideField): hidden, never sent -->
+                <input type="checkbox" name="isnuked" value="yes" hidden disabled>
+            <?php endif; ?>
+            <div class="mt-2" id="nukereason" style="<?= ($is_mod && $upFlag('isnuked')) ? '' : 'display:none;' ?>">
                 <label for="WhyNuked" class="form-label small fw-semibold mb-1"><?= $lang->upload['nuke_reason'] ?></label>
                 <input type="text" class="form-control form-control-sm" id="WhyNuked" name="WhyNuked"
                        placeholder="<?= $lang->upload['nuke_reason_placeholder'] ?>"
@@ -2916,7 +2839,7 @@ https://example.com/screen3.webp"></textarea>
 
 <script src="<?= $BASEURL ?>/scripts/swal-notify.js?ver=2"></script>
 <script src="<?= $BASEURL ?>/scripts/Sortable.min.js"></script>
-<script src="<?= $BASEURL ?>/scripts/upload_torrent.js?ver=75"></script>
+<script src="<?= $BASEURL ?>/scripts/upload_torrent.js?ver=234"></script>
 <script src="<?= $BASEURL ?>/scripts/tags_category.js?ver=22"></script>
 <script src="<?= $BASEURL ?>/scripts/mediainfo_builder.js?ver=4"></script>
 

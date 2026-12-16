@@ -10,9 +10,13 @@ header("Last-Modified: " . gmdate("D, d M Y H:i:s") . "GMT");
 header("Cache-Control: no-cache, must-revalidate");
 header("Pragma: no-cache");
 
-// Разрешаем OPTIONS и принимаем POST
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
-    http_response_code(200);
+// Only the site's own script may toggle: POST + X-Requested-With (scripts/bookmark.js sends it).
+// A foreign page can't add that header without a CORS preflight, which this file never allows,
+// so <img src="bookmark.php?..."> or an auto-submitted form no longer changes bookmarks.
+if ($_SERVER['REQUEST_METHOD'] !== 'POST'
+    || strtolower((string)($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) !== 'xmlhttprequest') {
+    http_response_code(405);
+    echo json_encode(['success' => false, 'message' => 'Method not allowed']);
     exit();
 }
 
@@ -30,8 +34,7 @@ function getRequestData(): array {
         // Если не JSON, пробуем обычные POST параметры
         return $_POST;
     }
-    // GET запрос
-    return $_GET;
+    return [];
 }
 
 /**
@@ -41,8 +44,7 @@ function processBookmarkToggle(): never
 {
     global $db, $CURUSER;
     
-    // Allow both POST and GET
-    if (!in_array($_SERVER['REQUEST_METHOD'], ['GET', 'POST'])) {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
         sendJsonResponse(405, ['success' => false, 'message' => 'Method not allowed']);
     }
     

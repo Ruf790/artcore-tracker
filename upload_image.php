@@ -202,8 +202,9 @@ try {
     }
 
     // URL
-    $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-    $url    = $scheme . '://' . $_SERVER['HTTP_HOST'] . UPLOAD_SUBDIR . $filename;
+    // Адрес сайта из настроек, а не из заголовка Host: его присылает клиент, и подставленный
+    // Host записывался в comment_files.file_url (ссылка на картинку вела бы на чужой домен)
+    $url    = rtrim((string)$BASEURL, '/') . UPLOAD_SUBDIR . $filename;
 
     // DB insert via sql_query_prepared
     $result = $db->sql_query_prepared(

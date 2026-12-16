@@ -288,15 +288,23 @@ function processAddComment(int $torrentid): void
         }
     }
 
-    $query = $db->sql_query_prepared('SELECT id, user, text FROM comments WHERE torrent = ? ORDER BY dateline DESC LIMIT 1', [$torrentid]);
+    $query = $db->sql_query_prepared('SELECT id, user, text, dateline FROM comments WHERE torrent = ? ORDER BY dateline DESC LIMIT 1', [$torrentid]);
     $lastcomment = $query ? $db->fetch_array($query) : null;
     $lastcommentuserid = $lastcomment['user'] ?? null;
 
-    if ($lastcommentuserid && $lastcommentuserid == $CURUSER['id'] && !$is_mod) {
+    // Same rule as quick comment in xmlhttp.php: merge only into your own last comment and only within 15 minutes
+    if ($lastcommentuserid && $lastcommentuserid == $CURUSER['id'] && !$is_mod
+        && TIMENOW - (int)$lastcomment['dateline'] <= 15 * 60) {
         // Append to existing comment
         $text = $lastcomment['text'] . "\n[hr]\n" . $msgtext;
         $db->sql_query_prepared("UPDATE comments SET text = ? WHERE id = ?", [$text, $lastcomment['id']]);
-        $newid = $lastcomment['id'];
+        $newid = (int)$lastcomment['id'];
+
+        // Files uploaded with the appended text belong to this comment too (before, they were left without a comment)
+        $posthash = trim($_POST['posthash'] ?? '');
+        if ($posthash) {
+            attach_to_comment($posthash, $newid, (int)$CURUSER['id']);
+        }
     } else {
         // Create new comment
         $db->sql_query_prepared(

@@ -417,7 +417,10 @@ function handleGetThreadInfo(): void
 function handleGetUsers(): void
 {
     global $mybb, $db, $charset, $plugins;
-    
+
+    // Guests don't need the user list (PM / mention autocomplete) — it would let them collect every username
+    xmlhttp_require_login();
+
     $mybb->input['query'] = ltrim($mybb->get_input('query'));
     $search_type = $mybb->get_input('search_type', MyBB::INPUT_INT);
 
@@ -971,7 +974,7 @@ function handleEmailAvailability(): void
  */
 function handleSearchTorrents(): void
 {
-    global $db, $charset, $BASEURL;
+    global $db, $charset, $BASEURL, $usergroups;
 
     xmlhttp_require_login();
 
@@ -984,11 +987,14 @@ function handleSearchTorrents(): void
         exit;
     }
 
-    $like_input = "%{$input}%";
+    // % and _ typed by the user are plain characters, not wildcards
+    $like_input = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], mb_substr($input, 0, 100)) . '%';
+    // Banned torrents: staff only (browse.php hides them, the search box showed them to everyone)
+    $bannedSql = is_mod($usergroups) ? '' : " AND banned = 'no'";
     $sql = "
         SELECT id, name, descr, t_image
         FROM torrents
-        WHERE name LIKE ? OR descr LIKE ?
+        WHERE (name LIKE ? OR descr LIKE ?){$bannedSql}
         ORDER BY name
         LIMIT 10
     ";

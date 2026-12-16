@@ -71,27 +71,35 @@ if (empty($hashes)) {
     stop('No info_hash provided');
 }
 
+// Не больше SCRAPE_MAX_HASHES за запрос: без лимита один запрос с тысячами info_hash
+// давал тысячи SELECT подряд (DoS). Клиенты скрейпят по одной раздаче или небольшими пачками.
+const SCRAPE_MAX_HASHES = 50;
+$hashes = array_slice(array_values(array_unique(array_filter($hashes, 'is_string'))), 0, SCRAPE_MAX_HASHES);
+
 // ── Запрос к БД ──────────────────────────────────────────
 
 $resp = 'd5:filesd';
+
+// Один подготовленный запрос на все хеши (раньше prepare/close на каждый хеш)
+$stmt = mysqli_prepare($db,
+    'SELECT info_hash, seeders, leechers, times_completed
+     FROM torrents
+     WHERE (info_hash = ? OR info_hash = ?) AND banned != \'yes\'
+     LIMIT 1'
+);
+if (!$stmt) stop('Database error');
+$hash_hex = $hash_bin = '';
+mysqli_stmt_bind_param($stmt, 'ss', $hash_hex, $hash_bin);
 
 foreach ($hashes as $hash) {
     if (strlen($hash) !== 20) continue;
 
     $hash_hex = bin2hex($hash);
+    $hash_bin = $hash;
 
-    $stmt = mysqli_prepare($db,
-        'SELECT info_hash, seeders, leechers, times_completed
-         FROM torrents
-         WHERE (info_hash = ? OR info_hash = ?) AND banned != \'yes\'
-         LIMIT 1'
-    );
-    if (!$stmt) continue;
-
-    mysqli_stmt_bind_param($stmt, 'ss', $hash_hex, $hash);
-    mysqli_stmt_execute($stmt);
-    $row = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
-    mysqli_stmt_close($stmt);
+    if (!mysqli_stmt_execute($stmt)) continue;
+    $res = mysqli_stmt_get_result($stmt);
+    $row = $res ? mysqli_fetch_assoc($res) : null;
 
     if (!$row) continue;
 
@@ -105,6 +113,8 @@ foreach ($hashes as $hash) {
            . '10:downloadedi'  . (int)$row['times_completed']  . 'e'
            . '10:incompletei'  . (int)$row['leechers']         . 'ee';
 }
+
+mysqli_stmt_close($stmt);
 
 $resp .= 'ee';
 

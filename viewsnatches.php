@@ -29,6 +29,32 @@ $id = (int)$_GET['id'];
 
 // ── Функции ───────────────────────────────────────────────
 
+/** Ratio of one snatch; nothing downloaded = INF. */
+function snatchRatio(int|float|string|null $uploaded, int|float|string|null $downloaded): float
+{
+    return (float)$downloaded > 0 ? (float)$uploaded / (float)$downloaded : INF;
+}
+
+/**
+ * Average [upload, download] speed in bytes/s.
+ * snatched.upspeed / downspeed are never filled by announce.php, so it is taken from traffic and time.
+ */
+function snatchSpeeds(int|float|string|null $uploaded, int|float|string|null $downloaded, int $seedtime, int $leechtime): array
+{
+    $total = $seedtime + $leechtime;
+    return [
+        $total > 0     ? (float)$uploaded / $total       : 0.0,
+        $leechtime > 0 ? (float)$downloaded / $leechtime : 0.0,
+    ];
+}
+
+/** CSV: a value starting with = + - @ would be run as a formula by Excel / LibreOffice. */
+function csvSafe(mixed $value): string
+{
+    $value = (string)$value;
+    return preg_match('/^[=+\-@\t\r]/', $value) ? "'" . $value : $value;
+}
+
 function getExtendedStats(int $torrent_id): array
 {
     global $db;
@@ -41,45 +67,51 @@ function getExtendedStats(int $torrent_id): array
         'unique_users'         => 0,
         'avg_ratio'            => '0.00',
         'total_speed'          => 0,
-        'completion_rate'      => 100,
         'total_seedtime'       => 0,
         'avg_seedtime'         => 0,
         'users_over_24h'       => 0,
         'warned_users'         => 0,
         'clean_users'          => 0,
+        'banned_users'         => 0,
         'seedtime_distribution' => ['poor' => 0, 'fair' => 0, 'good' => 0, 'excellent' => 0],
     ];
 
+    // INNER JOIN users: same set of users as in the table below
     $res = $db->sql_query_prepared("
         SELECT
-            userid,
-            SUM(uploaded)   AS total_uploaded,
-            SUM(downloaded) AS total_downloaded,
-            SUM(seedtime)   AS total_seedtime,
-            MAX(warned)     AS warned,
-            CASE WHEN SUM(downloaded) = 0 THEN 999
-                 ELSE SUM(uploaded) / SUM(downloaded) END AS user_ratio,
-            AVG(upspeed)    AS avg_upspeed,
-            AVG(downspeed)  AS avg_downspeed
-        FROM snatched
-        WHERE torrentid = ? AND finished = 'yes'
-        GROUP BY userid",
+            s.userid,
+            u.enabled,
+            SUM(s.uploaded)   AS total_uploaded,
+            SUM(s.downloaded) AS total_downloaded,
+            SUM(s.seedtime)   AS total_seedtime,
+            SUM(s.leechtime)  AS total_leechtime,
+            MAX(s.warned)     AS warned
+        FROM snatched s
+        INNER JOIN users u ON u.id = s.userid
+        WHERE s.torrentid = ? AND s.finished = 'yes'
+        GROUP BY s.userid, u.enabled",
         [$torrent_id]
     );
 
     $stats         = $defaults;
     $totalRatio    = 0.0;
+    $ratioUsers    = 0;     // users with a finite ratio (downloaded > 0)
     $totalSeedtime = 0;
 
     while ($row = $db->fetch_array($res)) {
         $stats['unique_users']++;
-        $ratio    = (float)$row['user_ratio'];
+        $ratio    = snatchRatio($row['total_uploaded'], $row['total_downloaded']);
         $seedtime = (int)$row['total_seedtime'];
         $warned   = (int)$row['warned'];
 
-        $totalRatio    += $ratio;
+        // Nothing downloaded = infinite ratio: it must not distort the average
+        if (is_finite($ratio)) {
+            $totalRatio += $ratio;
+            $ratioUsers++;
+        }
         $totalSeedtime += $seedtime;
-        $stats['total_speed'] += ((float)$row['avg_upspeed'] + (float)$row['avg_downspeed']);
+        [$upSpeed, $downSpeed] = snatchSpeeds($row['total_uploaded'], $row['total_downloaded'], $seedtime, (int)$row['total_leechtime']);
+        $stats['total_speed'] += $upSpeed + $downSpeed;
 
         // Ratio distribution
         if      ($ratio < 0.5) $stats['ratio_poor']++;
@@ -96,16 +128,16 @@ function getExtendedStats(int $torrent_id): array
             $stats['users_over_24h']++;
         }
 
-        // H&R distribution
-        if      ($warned >= 1) $stats['warned_users']++;
-        else                   $stats['clean_users']++;
+        // H&R distribution: each user falls into exactly one group (same rules as filter_warned and the badge)
+        if      ($row['enabled'] === 'no') $stats['banned_users']++;
+        elseif  ($warned >= 1)             $stats['warned_users']++;
+        else                               $stats['clean_users']++;
     }
 
     $n = $stats['unique_users'];
-    $stats['avg_ratio']      = $n > 0 ? ts_nf($totalRatio / $n, 2) : '0.00';
+    $stats['avg_ratio']      = $ratioUsers > 0 ? number_format($totalRatio / $ratioUsers, 2) : '0.00';
     $stats['total_seedtime'] = $totalSeedtime;
     $stats['avg_seedtime']   = $n > 0 ? (int)($totalSeedtime / $n) : 0;
-    $stats['total_speed']   *= $n;
 
     return $stats;
 }
@@ -232,7 +264,7 @@ function exportSnatchData(int $torrentId, string $format = 'csv'): void
             u.username, u.email,
             sn.user_sum_uploaded   AS uploaded,
             sn.user_sum_downloaded AS downloaded,
-            CASE WHEN sn.user_sum_downloaded = 0 THEN 0
+            CASE WHEN sn.user_sum_downloaded = 0 THEN NULL
                  ELSE ROUND(sn.user_sum_uploaded / sn.user_sum_downloaded, 2) END AS ratio,
             sn.last_completedat AS completed,
             sn.last_action,
@@ -273,17 +305,105 @@ function exportSnatchData(int $torrentId, string $format = 'csv'): void
         header("Content-Disposition: attachment; filename=\"snatch_{$torrentId}.csv\"");
         $out = fopen('php://output', 'w');
         if (!empty($data)) {
-            fputcsv($out, array_keys($data[0]));
-            foreach ($data as $row) fputcsv($out, $row);
+            // $escape is passed explicitly: PHP 8.4+ raises a deprecation without it
+            fputcsv($out, array_keys($data[0]), ',', '"', '');
+            foreach ($data as $row) fputcsv($out, array_map('csvSafe', $row), ',', '"', '');
         }
         fclose($out);
     }
     exit;
 }
 
+/** JSON {html} for the "View Details" window (scripts/viewsnatches.js → showUserDetails). */
+function sendUserDetails(int $torrentId, int $userId, bool $isMod): never
+{
+    global $db, $lang, $dateformat, $timeformat;
+
+    $h = static fn(mixed $v): string => htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8');
+    $L = $lang->viewsnatches;
+
+    $row = $db->fetch_array($db->sql_query_prepared(
+        "SELECT s.*, u.username, u.usergroup, u.enabled, t.name AS torrent_name
+         FROM snatched s
+         INNER JOIN users u    ON u.id = s.userid
+         INNER JOIN torrents t ON t.id = s.torrentid
+         WHERE s.torrentid = ? AND s.userid = ? AND s.finished = 'yes'
+         ORDER BY s.id DESC LIMIT 1",
+        [$torrentId, $userId]
+    ));
+
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+
+    if (!$row) {
+        http_response_code(404);
+        echo json_encode(['html' => '<div class="text-center text-muted py-4">' . $h($L['no_snatches'] ?? 'No snatches found') . '</div>']);
+        exit;
+    }
+
+    $date  = static fn(mixed $ts): string => (int)$ts > 0
+        ? my_datee($dateformat, (int)$ts) . ' ' . my_datee($timeformat, (int)$ts)
+        : '—';
+    $badge = static fn(string $class, string $text): string => '<span class="badge ' . $class . '">' . $h($text) . '</span>';
+
+    $ratio     = snatchRatio($row['uploaded'], $row['downloaded']);
+    $ratioText = is_finite($ratio) ? number_format($ratio, 2) : ($row['uploaded'] > 0 ? '∞' : '—');
+    [$up, $down] = snatchSpeeds($row['uploaded'], $row['downloaded'], (int)$row['seedtime'], (int)$row['leechtime']);
+
+    $hnr = match (true) {
+        $row['enabled'] === 'no'  => $badge('bg-danger', $L['badge_banned'] ?? 'Banned'),
+        (int)$row['warned'] >= 1  => $badge('bg-warning text-dark', sprintf($L['badge_warned_x'] ?? 'Warned %1$sx', (int)$row['warned'])),
+        default                   => $badge('bg-success', $L['badge_clean'] ?? 'Clean'),
+    };
+
+    // label => ready HTML
+    $rows = [
+        [$L['col_status'] ?? 'Status',
+            ($row['seeder'] === 'yes'
+                ? $badge('bg-success', $L['badge_seeding'] ?? 'Seeding')
+                : $badge('bg-secondary', $L['badge_inactive'] ?? 'Inactive'))
+            . ' ' . ($row['connectable'] === 'yes'
+                ? $badge('bg-success', $L['badge_connectable'] ?? 'Connectable')
+                : $badge('bg-danger', $L['badge_not_connectable'] ?? 'Not Connectable'))],
+        [$L['col_hnr'] ?? 'H&R',                $hnr],
+        [$L['col_uploaded'] ?? 'Uploaded',      $h(mksize($row['uploaded'])) . ' <small class="text-muted">(' . $h(mksize($up)) . '/s)</small>'],
+        [$L['col_downloaded'] ?? 'Downloaded',  $h(mksize($row['downloaded'])) . ' <small class="text-muted">(' . $h(mksize($down)) . '/s)</small>'],
+        [$L['col_ratio'] ?? 'Ratio',            $h($ratioText)],
+        [$L['detail_left'] ?? 'Left',           $h(mksize($row['to_go']))],
+        [$lang->global['started'] ?? 'Started', $date($row['startdat'])],
+        [$L['col_finished'] ?? 'Finished',      $date($row['completedat'])],
+        [$L['col_last_action'] ?? 'Last Action', $date($row['last_action'])],
+        [$L['col_seedtime'] ?? 'Seed Time',     $h(mkprettytime((int)$row['seedtime']))],
+        [$L['col_leechtime'] ?? 'Leech Time',   $h(mkprettytime((int)$row['leechtime']))],
+    ];
+    // Private data: staff only
+    if ($isMod) {
+        $rows[] = [$L['detail_client'] ?? 'Client', $h($row['agent'] !== '' ? $row['agent'] : '—')];
+        $rows[] = [$L['detail_ip'] ?? 'IP address', $h($row['ip'] !== '' ? $row['ip'] : '—')];
+        $rows[] = [$L['port'] ?? 'Port',            $h($row['port'])];
+    }
+
+    $html = '<div class="mb-3"><a href="' . $h(get_profile_link((int)$row['userid'])) . '" class="fw-bold text-decoration-none">'
+          . format_name(htmlspecialchars_uni($row['username']), $row['usergroup']) . '</a>'
+          . '<div class="small text-muted text-break">' . $h($row['torrent_name']) . '</div></div>'
+          . '<table class="table table-sm align-middle mb-0"><tbody>';
+    foreach ($rows as [$label, $value]) {
+        $html .= '<tr><th scope="row" class="text-muted fw-normal" style="width:40%">' . $h($label) . '</th><td class="text-break">' . $value . '</td></tr>';
+    }
+    $html .= '</tbody></table>';
+
+    echo json_encode(['html' => $html], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    exit;
+}
+
+// ── Детали пользователя (AJAX, до любого вывода) ──────────
+if (isset($_GET['details'])) {
+    sendUserDetails($id, is_string($_GET['details']) ? (int)$_GET['details'] : 0, $is_mod);
+}
+
 // ── Экспорт (до любого вывода) ────────────────────────────
 if (isset($_GET['export']) && $is_mod) {
-    exportSnatchData($id, $_GET['export'] ?? 'csv');
+    exportSnatchData($id, $_GET['export'] === 'json' ? 'json' : 'csv');
 }
 
 // ── Массовые действия ─────────────────────────────────────
@@ -329,49 +449,45 @@ if (!$torrentInfo) {
 // ── Статистика ────────────────────────────────────────────
 $extStats = getExtendedStats($id);
 
-// Banned = пользователи с u.enabled = 'no'
-$resDisabled = $db->sql_query_prepared(
-    "SELECT COUNT(DISTINCT s.userid) AS cnt
-     FROM snatched s
-     INNER JOIN users u ON u.id = s.userid
-     WHERE s.torrentid = ? AND s.finished = 'yes' AND u.enabled = 'no'",
-    [$id]
-);
-$extStats['banned_users'] = (int)$db->fetch_field($resDisabled, 'cnt');
-
-$resCount = $db->sql_query_prepared(
-    "SELECT COUNT(*) AS cnt FROM snatched WHERE finished='yes' AND torrentid=?", [$id]
-);
-$count = (int)$db->fetch_field($resCount, 'cnt');
-
 $resStats = $db->sql_query_prepared(
-    "SELECT COUNT(*) AS total_snatches,
-            SUM(uploaded)    AS total_uploaded,
+    "SELECT SUM(uploaded)    AS total_uploaded,
             SUM(downloaded)  AS total_downloaded,
-            AVG(seedtime)    AS avg_seedtime,
-            SUM(seeder='yes') AS current_seeders
+            COUNT(DISTINCT CASE WHEN seeder='yes' THEN userid END)                     AS current_seeders,
+            COUNT(DISTINCT CASE WHEN seeder='yes' AND finished='yes' THEN userid END)  AS seeding_snatchers,
+            COUNT(DISTINCT CASE WHEN finished='yes' THEN userid END)                   AS finished_users,
+            COUNT(DISTINCT CASE WHEN finished='yes' OR to_go > 0 THEN userid END)      AS started_users
      FROM snatched WHERE torrentid=?",
     [$id]
 );
-$stats = $db->fetch_array($resStats);
+// SUM() gives NULL when the torrent has no snatched rows
+$stats = array_map(static fn($v) => $v ?? 0, $db->fetch_array($resStats) ?? []);
 
-// ── Пагинация ─────────────────────────────────────────────
-$perpage = isset($ts_perpage) && $ts_perpage > 0 ? (int)$ts_perpage : 20;
-$page    = max(1, (int)($_GET['page'] ?? 1));
-$start   = ($page - 1) * $perpage;
+// Completion = finished / started downloading. The uploader (finished='no', to_go=0) is not a downloader.
+$extStats['completion_rate'] = $stats['started_users'] > 0
+    ? round($stats['finished_users'] / $stats['started_users'] * 100, 1)
+    : 0;
+
+$totalCount = (int)$extStats['unique_users'];   // all snatchers, without filters
 
 // ── Сортировка ────────────────────────────────────────────
 $allowedOrders = ['username','uploaded','downloaded','completedat','last_action',
                   'seeder','seedtime','leechtime','connectable','ratio','warned'];
-$order    = in_array($_GET['order'] ?? '', $allowedOrders, true) ? $_GET['order'] : 'last_completedat';
+$order    = in_array($_GET['order'] ?? '', $allowedOrders, true) ? $_GET['order'] : 'completedat';
 $type     = strtoupper($_GET['type'] ?? '') === 'ASC' ? 'ASC' : 'DESC';
-$typeLink = $type === 'ASC' ? '&amp;type=DESC' : '&amp;type=ASC';
+
+// No downloads = infinite ratio: such users sort above everyone else
+$ratioSql = '(CASE WHEN sn.user_sum_downloaded = 0 THEN 1e18 ELSE sn.user_sum_uploaded / sn.user_sum_downloaded END)';
 
 $orderBy = match($order) {
-    'username' => 'users.username',
-    'ratio'    => '(sn.user_sum_uploaded / sn.user_sum_downloaded)',
-    'warned'   => 'sn.warned',
-    default    => 'sn.' . $order,
+    'username'    => 'u.username',
+    'ratio'       => $ratioSql,
+    'uploaded'    => 'sn.user_sum_uploaded',
+    'downloaded'  => 'sn.user_sum_downloaded',
+    'completedat' => 'sn.last_completedat',
+    'seedtime'    => 'sn.last_seedtime',
+    'leechtime'   => 'sn.last_leechtime',
+    'warned'      => "(CASE WHEN u.enabled = 'no' THEN 255 ELSE sn.warned END)",
+    default       => 'sn.' . $order,   // last_action, seeder, connectable
 };
 
 // ── Фильтры ───────────────────────────────────────────────
@@ -380,32 +496,33 @@ $filterParams = [$id];
 $activeFilters = [];
 
 if (in_array($_GET['filter_seeder'] ?? '', ['yes','no'], true)) {
-    $filterSql         .= ' AND sn.seeder = ?';
-    $filterParams[]     = $_GET['filter_seeder'];
+    $filterSql         .= ' AND sn.seeder = ?';   // MAX(seeder='yes') gives 1/0, not 'yes'/'no'
+    $filterParams[]     = $_GET['filter_seeder'] === 'yes' ? 1 : 0;
     $activeFilters['filter_seeder'] = $_GET['filter_seeder'];
 }
 if (in_array($_GET['filter_connectable'] ?? '', ['yes','no'], true)) {
-    $filterSql         .= ' AND sn.connectable = ?';
-    $filterParams[]     = $_GET['filter_connectable'];
+    $filterSql         .= ' AND sn.connectable = ?';   // MAX(connectable='yes') gives 1/0, not 'yes'/'no'
+    $filterParams[]     = $_GET['filter_connectable'] === 'yes' ? 1 : 0;
     $activeFilters['filter_connectable'] = $_GET['filter_connectable'];
 }
 if (isset($_GET['filter_ratio'])) {
     $rf = $_GET['filter_ratio'];
     if ($rf === 'poor') {
-        $filterSql .= ' AND (sn.user_sum_uploaded / sn.user_sum_downloaded) < 0.5';
+        $filterSql .= ' AND ' . $ratioSql . ' < 0.5';
         $activeFilters['filter_ratio'] = 'poor';
     } elseif ($rf === 'good') {
-        $filterSql .= ' AND (sn.user_sum_uploaded / sn.user_sum_downloaded) >= 1.0';
+        $filterSql .= ' AND ' . $ratioSql . ' >= 1.0';
         $activeFilters['filter_ratio'] = 'good';
     }
 }
 
 // ── Фильтр H&R ───────────────────────────────────────────
+// Banned = u.enabled = 'no'; snatched.warned is only ever 0 or 1
 if (isset($_GET['filter_warned'])) {
     match($_GET['filter_warned']) {
-        'warned' => $filterSql .= ' AND sn.warned BETWEEN 1 AND 2',
-        'banned' => $filterSql .= ' AND sn.warned >= 3',
-        'clean'  => $filterSql .= ' AND sn.warned = 0',
+        'warned' => $filterSql .= " AND u.enabled <> 'no' AND sn.warned >= 1",
+        'banned' => $filterSql .= " AND u.enabled = 'no'",
+        'clean'  => $filterSql .= " AND u.enabled <> 'no' AND sn.warned = 0",
         default  => null,
     };
     if (in_array($_GET['filter_warned'], ['warned','banned','clean'], true)) {
@@ -414,13 +531,42 @@ if (isset($_GET['filter_warned'])) {
 }
 
 $filterQs  = $activeFilters ? '&' . http_build_query($activeFilters) : '';
-$pageUrl   = "{$_SERVER['SCRIPT_NAME']}?id={$id}{$typeLink}&order={$order}{$filterQs}";
+
+// ── Количество строк с учётом фильтров ────────────────────
+// FROM + WHERE shared by the counter and the table, so they can't diverge
+$snatchFrom = "
+    FROM users u
+    INNER JOIN (
+        SELECT userid,
+               SUM(uploaded)          AS user_sum_uploaded,
+               SUM(downloaded)        AS user_sum_downloaded,
+               MAX(completedat)       AS last_completedat,
+               MAX(seedtime)          AS last_seedtime,
+               MAX(leechtime)         AS last_leechtime,
+               MAX(last_action)       AS last_action,
+               MAX(seeder='yes')      AS seeder,
+               MAX(connectable='yes') AS connectable,
+               MAX(warned)            AS warned
+        FROM snatched
+        WHERE torrentid = ? AND finished = 'yes'
+        GROUP BY userid
+    ) AS sn ON sn.userid = u.id
+    WHERE 1=1 {$filterSql}";
+
+$count = $activeFilters
+    ? (int)$db->fetch_field($db->sql_query_prepared("SELECT COUNT(*) AS cnt {$snatchFrom}", $filterParams), 'cnt')
+    : $totalCount;
+
+// ── Пагинация ─────────────────────────────────────────────
+$perpage   = isset($ts_perpage) && $ts_perpage > 0 ? (int)$ts_perpage : 20;
+$page      = min(max(1, (int)($_GET['page'] ?? 1)), max(1, (int)ceil($count / $perpage)));
+$start     = ($page - 1) * $perpage;
+$pageUrl   = "{$_SERVER['SCRIPT_NAME']}?id={$id}&type={$type}&order={$order}{$filterQs}";
 $multipage = multipage($count, $perpage, $page, $pageUrl);
 
 // ── Данные для JS (до stdhead) ────────────────────────────
 $ratioData  = [(float)$extStats['ratio_poor'], (float)$extStats['ratio_fair'],
                (float)$extStats['ratio_good'], (float)$extStats['ratio_excellent']];
-$hnrData    = [(int)$extStats['clean_users'], (int)$extStats['warned_users'], (int)$extStats['banned_users']];
 $scriptName = $_SERVER['SCRIPT_NAME'];
 
 // ── HTML ──────────────────────────────────────────────────
@@ -476,7 +622,7 @@ stdhead($lang->viewsnatches['headmessage']);
                         </a>
                         <a href="<?= htmlspecialchars($BASEURL) ?>/admin/index.php?act=ts_hit_and_run&amp;torrentid=<?= $id ?>"
                            class="btn btn-sm btn-outline-danger">
-                            <i class="fas fa-running me-1"></i><?= htmlspecialchars($lang->viewsnatches['btn_hnr'] ?? 'H&amp;R', ENT_QUOTES | ENT_HTML5, 'UTF-8') ?>
+                            <i class="fas fa-running me-1"></i><?= htmlspecialchars($lang->viewsnatches['btn_hnr'] ?? 'H&R', ENT_QUOTES | ENT_HTML5, 'UTF-8') ?>
                         </a>
                         <div class="dropdown">
                             <button class="btn btn-sm btn-outline-success dropdown-toggle" data-bs-toggle="dropdown">
@@ -496,6 +642,8 @@ stdhead($lang->viewsnatches['headmessage']);
                 <div class="col-md-12">
                     <form method="GET" class="row g-2">
                         <input type="hidden" name="id" value="<?= $id ?>">
+                        <input type="hidden" name="order" value="<?= $order ?>">
+                        <input type="hidden" name="type" value="<?= $type ?>">
                         <div class="col-md-2">
                             <select name="filter_seeder" class="form-select form-select-sm" onchange="this.form.submit()">
                                 <option value=""><?= htmlspecialchars($lang->viewsnatches['filter_all_status'] ?? 'All Status', ENT_QUOTES | ENT_HTML5, 'UTF-8') ?></option>
@@ -520,7 +668,7 @@ stdhead($lang->viewsnatches['headmessage']);
                         <!-- H&R фильтр -->
                         <div class="col-md-2">
                             <select name="filter_warned" class="form-select form-select-sm" onchange="this.form.submit()">
-                                <option value=""><?= htmlspecialchars($lang->viewsnatches['filter_all_hnr'] ?? 'All H&amp;R', ENT_QUOTES | ENT_HTML5, 'UTF-8') ?></option>
+                                <option value=""><?= htmlspecialchars($lang->viewsnatches['filter_all_hnr'] ?? 'All H&R', ENT_QUOTES | ENT_HTML5, 'UTF-8') ?></option>
                                 <option value="clean"  <?= ($activeFilters['filter_warned'] ?? '') === 'clean'  ? 'selected' : '' ?>><?= htmlspecialchars($lang->viewsnatches['filter_clean'] ?? "Clean", ENT_QUOTES | ENT_HTML5, 'UTF-8') ?></option>
                                 <option value="warned" <?= ($activeFilters['filter_warned'] ?? '') === 'warned' ? 'selected' : '' ?>><?= htmlspecialchars($lang->viewsnatches['filter_warned'] ?? "Warned", ENT_QUOTES | ENT_HTML5, 'UTF-8') ?></option>
                                 <option value="banned" <?= ($activeFilters['filter_warned'] ?? '') === 'banned' ? 'selected' : '' ?>><?= htmlspecialchars($lang->viewsnatches['filter_banned'] ?? "Banned", ENT_QUOTES | ENT_HTML5, 'UTF-8') ?></option>
@@ -580,7 +728,7 @@ stdhead($lang->viewsnatches['headmessage']);
         </div>
         <div class="text-end">
             <span class="badge bg-primary rounded-pill fs-6">
-                <i class="fas fa-download me-1"></i><?= htmlspecialchars(sprintf($lang->viewsnatches['snatches_count'] ?? '%1$s snatches', $count), ENT_QUOTES | ENT_HTML5, 'UTF-8') ?>
+                <i class="fas fa-download me-1"></i><?= htmlspecialchars(sprintf($lang->viewsnatches['snatches_count'] ?? '%1$s snatches', $totalCount), ENT_QUOTES | ENT_HTML5, 'UTF-8') ?>
             </span>
         </div>
     </div>
@@ -619,7 +767,7 @@ stdhead($lang->viewsnatches['headmessage']);
                                 <div class="col-6 mb-2">
                                     <div class="text-<?= $color ?>">
                                         <h5 class="mb-0"><?= $val ?></h5>
-                                        <small class="text-muted"><?= $label ?></small>
+                                        <small class="text-muted"><?= htmlspecialchars($label, ENT_QUOTES | ENT_HTML5, 'UTF-8') ?></small>
                                     </div>
                                 </div>
                                 <?php endforeach; ?>
@@ -688,7 +836,7 @@ stdhead($lang->viewsnatches['headmessage']);
         $statCards = [
             [$stats['current_seeders'],
              $lang->viewsnatches['stat_current_seeders'] ?? 'Current Seeders', 'success',
-             ts_nf(($stats['current_seeders'] / max($count, 1)) * 100, 1) . ($lang->viewsnatches['stat_pct_snatchers'] ?? '% of snatchers')],
+             number_format($stats['seeding_snatchers'] / max($totalCount, 1) * 100, 1) . ($lang->viewsnatches['stat_pct_snatchers'] ?? '% of snatchers')],
             [mksize($stats['total_uploaded']),
              $lang->viewsnatches['stat_total_uploaded'] ?? 'Total Uploaded', 'primary',
              mksize($stats['total_uploaded'])],
@@ -697,7 +845,7 @@ stdhead($lang->viewsnatches['headmessage']);
              mksize($stats['total_downloaded'])],
             [mkprettytime($extStats['total_seedtime']),
              $lang->viewsnatches['stat_total_seedtime'] ?? 'Total Seed Time', 'warning',
-             sprintf($lang->viewsnatches['stat_users_over_24h'], ts_nf($extStats['users_over_24h']))],
+             sprintf($lang->viewsnatches['stat_users_over_24h'] ?? '%1$s users > 24h', ts_nf($extStats['users_over_24h']))],
         ];
         $statIcons = ['fas fa-seedling','fas fa-upload','fas fa-download','fas fa-clock'];
         foreach ($statCards as $i => [$val, $label, $color, $sub]):
@@ -708,8 +856,8 @@ stdhead($lang->viewsnatches['headmessage']);
                     <h5 class="card-title text-<?= $color ?> mb-1">
                         <i class="<?= $statIcons[$i] ?> me-1"></i><?= $val ?>
                     </h5>
-                    <p class="card-text small text-muted mb-0"><?= $label ?></p>
-                    <small class="text-muted"><?= $sub ?></small>
+                    <p class="card-text small text-muted mb-0"><?= htmlspecialchars($label, ENT_QUOTES | ENT_HTML5, 'UTF-8') ?></p>
+                    <small class="text-muted"><?= htmlspecialchars($sub, ENT_QUOTES | ENT_HTML5, 'UTF-8') ?></small>
                 </div>
             </div>
         </div>
@@ -738,8 +886,8 @@ stdhead($lang->viewsnatches['headmessage']);
                         <div class="col-md-3">
                             <div class="text-<?= $color ?>">
                                 <h4><?= $val ?></h4>
-                                <small class="text-muted"><?= $label ?></small>
-                                <div class="small text-muted"><?= ts_nf($val / $uniq * 100, 1) ?>%</div>
+                                <small class="text-muted"><?= htmlspecialchars($label, ENT_QUOTES | ENT_HTML5, 'UTF-8') ?></small>
+                                <div class="small text-muted"><?= number_format($val / $uniq * 100, 1) ?>%</div>
                             </div>
                         </div>
                         <?php endforeach; ?>
@@ -766,8 +914,7 @@ stdhead($lang->viewsnatches['headmessage']);
 
     <!-- Таблица скачиваний -->
     <?php
-    $quickLink  = "{$_SERVER['SCRIPT_NAME']}?id={$id}&order=";
-    $colLink    = $type === 'ASC' ? '&amp;type=DESC' : '&amp;type=ASC';
+    $sortBase   = "{$_SERVER['SCRIPT_NAME']}?id={$id}{$filterQs}";   // active filters survive sorting
     $colHeaders = [
         ['username',    'fa-user',                $lang->viewsnatches['col_user']        ?? 'User'],
         ['uploaded',    'fa-upload',              $lang->viewsnatches['col_uploaded']    ?? 'Uploaded'],
@@ -778,7 +925,7 @@ stdhead($lang->viewsnatches['headmessage']);
         ['seeder',      'fa-seedling',            $lang->viewsnatches['col_status']      ?? 'Status'],
         ['seedtime',    'fa-clock',               $lang->viewsnatches['col_seedtime']    ?? 'Seed Time'],
         ['leechtime',   'fa-hourglass-half',      $lang->viewsnatches['col_leechtime']   ?? 'Leech Time'],
-        ['warned',      'fa-exclamation-triangle', $lang->viewsnatches['col_hnr']        ?? 'H&amp;R'],
+        ['warned',      'fa-exclamation-triangle', $lang->viewsnatches['col_hnr']        ?? 'H&R'],
     ];
     ?>
 	
@@ -802,9 +949,9 @@ stdhead($lang->viewsnatches['headmessage']);
                         <?php endif; ?>
                         <?php foreach ($colHeaders as [$col, $icon, $label]): ?>
                         <th>
-                            <a href="<?= $quickLink . $col . $colLink ?>"
+                            <a href="<?= htmlspecialchars("{$sortBase}&order={$col}&type=" . ($order === $col && $type === 'DESC' ? 'ASC' : 'DESC'), ENT_QUOTES | ENT_HTML5, 'UTF-8') ?>"
                                class="text-decoration-none text-dark <?= $order === $col ? 'fw-bold text-primary' : '' ?>">
-                                <i class="fas <?= $icon ?> me-1"></i><?= $label ?>
+                                <i class="fas <?= $icon ?> me-1"></i><?= htmlspecialchars($label, ENT_QUOTES | ENT_HTML5, 'UTF-8') ?>
                                 <?php if ($order === $col): ?>
                                 <i class="fas fa-sort-<?= $type === 'ASC' ? 'up' : 'down' ?> ms-1 text-primary"></i>
                                 <?php endif; ?>
@@ -816,46 +963,30 @@ stdhead($lang->viewsnatches['headmessage']);
                 </thead>
                 <tbody>
                 <?php
-                $mainParams  = array_merge([$id], array_slice($filterParams, 1));
+                // u.id as the second key keeps the order stable between pages
                 $snatchQuery = "
-                    SELECT u.*, g.namestyle,
+                    SELECT u.*,
                            sn.user_sum_uploaded, sn.user_sum_downloaded,
                            sn.last_seedtime, sn.last_leechtime, sn.last_completedat,
-                           sn.last_action, sn.seeder, sn.connectable,
-                           sn.avg_upspeed, sn.avg_downspeed,
-                           sn.warned
-                    FROM users u
-                    INNER JOIN (
-                        SELECT userid,
-                               SUM(uploaded)          AS user_sum_uploaded,
-                               SUM(downloaded)        AS user_sum_downloaded,
-                               MAX(completedat)       AS last_completedat,
-                               MAX(seedtime)          AS last_seedtime,
-                               MAX(leechtime)         AS last_leechtime,
-                               MAX(last_action)       AS last_action,
-                               MAX(seeder='yes')      AS seeder,
-                               MAX(connectable='yes') AS connectable,
-                               AVG(upspeed)           AS avg_upspeed,
-                               AVG(downspeed)         AS avg_downspeed,
-                               MAX(warned)            AS warned
-                        FROM snatched
-                        WHERE torrentid = ? AND finished = 'yes'
-                        GROUP BY userid
-                    ) AS sn ON sn.userid = u.id
-                    INNER JOIN usergroups g ON u.usergroup = g.gid
-                    WHERE 1=1 {$filterSql}
-                    ORDER BY {$orderBy} {$type}
+                           sn.last_action, sn.seeder, sn.connectable, sn.warned
+                    {$snatchFrom}
+                    ORDER BY {$orderBy} {$type}, u.id DESC
                     LIMIT {$start}, {$perpage}";
 
                 $res = $db->sql_query_prepared($snatchQuery, $filterParams);
 
                 if ($db->num_rows($res) > 0):
                     while ($row = $db->fetch_array($res)):
-                        $ratio      = $row['user_sum_downloaded'] > 0
-                            ? $row['user_sum_uploaded'] / $row['user_sum_downloaded'] : 0;
+                        $ratio      = snatchRatio($row['user_sum_uploaded'], $row['user_sum_downloaded']);
+                        $ratioText  = is_finite($ratio) ? number_format($ratio, 2) : ($row['user_sum_uploaded'] > 0 ? '∞' : '—');
+                        [$upSpeed, $downSpeed] = snatchSpeeds($row['user_sum_uploaded'], $row['user_sum_downloaded'], (int)$row['last_seedtime'], (int)$row['last_leechtime']);
                         $ratioClass = $ratio >= 1 ? 'text-success' : ($ratio >= 0.5 ? 'text-warning' : 'text-danger');
                         
 						$useravatar  = format_avatar($row['avatar'], $row['avatardimensions']);
+                        if (!empty($useravatar['is_html'])) {
+                            // Remote avatars are off: 'image' holds a <div>, not a URL → standard placeholder
+                            $useravatar = format_avatar('');
+                        }
                         $avatarClass = !empty($useravatar['is_placeholder']) ? 'avatar-ring' : 'user-avatar';
 
                         $avaHtml = '<div class="author_avatar">'
@@ -865,8 +996,8 @@ stdhead($lang->viewsnatches['headmessage']);
                         
 						
 						$status     = $row['seeder']
-                            ? "<span class='badge bg-success'><i class='fas fa-seedling me-1'></i>" . ($lang->viewsnatches['badge_seeding'] ?? 'Seeding') . "</span>"
-                            : "<span class='badge bg-secondary'><i class='fas fa-times me-1'></i>" . ($lang->viewsnatches['badge_inactive'] ?? 'Inactive') . "</span>";
+                            ? "<span class='badge bg-success'><i class='fas fa-seedling me-1'></i>" . htmlspecialchars($lang->viewsnatches['badge_seeding'] ?? 'Seeding', ENT_QUOTES | ENT_HTML5, 'UTF-8') . "</span>"
+                            : "<span class='badge bg-secondary'><i class='fas fa-times me-1'></i>" . htmlspecialchars($lang->viewsnatches['badge_inactive'] ?? 'Inactive', ENT_QUOTES | ENT_HTML5, 'UTF-8') . "</span>";
                         $connIcon   = $row['connectable']
                             ? '<i class="fas fa-plug text-success" title="' . htmlspecialchars($lang->viewsnatches['badge_connectable'] ?? 'Connectable', ENT_QUOTES | ENT_HTML5, 'UTF-8') . '"></i>'
                             : '<i class="fas fa-plug text-danger" title="' . htmlspecialchars($lang->viewsnatches['badge_not_connectable'] ?? 'Not Connectable', ENT_QUOTES | ENT_HTML5, 'UTF-8') . '"></i>';
@@ -874,16 +1005,16 @@ stdhead($lang->viewsnatches['headmessage']);
 
                         // H&R badge
                         $warnedVal = (int)$row['warned'];
-                        if ($warnedVal >= 3) {
-                            $hnrBadge   = "<span class='badge bg-danger'><i class='fas fa-ban me-1'></i>" . ($lang->viewsnatches['badge_banned'] ?? 'Banned') . "</span>";
+                        if ($row['enabled'] === 'no') {
+                            $hnrBadge   = "<span class='badge bg-danger'><i class='fas fa-ban me-1'></i>" . htmlspecialchars($lang->viewsnatches['badge_banned'] ?? 'Banned', ENT_QUOTES | ENT_HTML5, 'UTF-8') . "</span>";
                             $rowClass  .= ' hnr-banned';
                         } elseif ($warnedVal >= 1) {
-                            $warned_label = sprintf($lang->viewsnatches['badge_warned_x'], (string)$warnedVal);
+                            $warned_label = htmlspecialchars(sprintf($lang->viewsnatches['badge_warned_x'] ?? 'Warned %1$sx', $warnedVal), ENT_QUOTES | ENT_HTML5, 'UTF-8');
                             $hnrBadge   = "<span class='badge bg-warning text-dark'>"
                                         . "<i class='fas fa-exclamation-triangle me-1'></i>{$warned_label}</span>";
                             $rowClass  .= ' hnr-warned';
                         } else {
-                            $hnrBadge   = "<span class='badge bg-success'><i class='fas fa-check me-1'></i>" . ($lang->viewsnatches['badge_clean'] ?? 'Clean') . "</span>";
+                            $hnrBadge   = "<span class='badge bg-success'><i class='fas fa-check me-1'></i>" . htmlspecialchars($lang->viewsnatches['badge_clean'] ?? 'Clean', ENT_QUOTES | ENT_HTML5, 'UTF-8') . "</span>";
                         }
                 ?>
                 <tr class="<?= trim($rowClass) ?>">
@@ -900,7 +1031,7 @@ stdhead($lang->viewsnatches['headmessage']);
                             <div>
                                 <a href="<?= get_profile_link($row['id']) ?>"
                                    class="fw-bold text-decoration-none">
-                                    <?= format_name($row['username'], $row['usergroup']) ?>
+                                    <?= format_name(htmlspecialchars_uni($row['username']), $row['usergroup']) ?>
                                 </a>
                                 <div class="small text-muted"><?= $connIcon ?></div>
                             </div>
@@ -908,13 +1039,13 @@ stdhead($lang->viewsnatches['headmessage']);
                     </td>
                     <td>
                         <span class="fw-bold"><?= mksize($row['user_sum_uploaded']) ?></span>
-                        <div class="small text-muted"><?= mksize($row['avg_upspeed']) ?>/s</div>
+                        <div class="small text-muted"><?= mksize($upSpeed) ?>/s</div>
                     </td>
                     <td>
                         <span class="fw-bold"><?= mksize($row['user_sum_downloaded']) ?></span>
-                        <div class="small text-muted"><?= mksize($row['avg_downspeed']) ?>/s</div>
+                        <div class="small text-muted"><?= mksize($downSpeed) ?>/s</div>
                     </td>
-                    <td><span class="fw-bold <?= $ratioClass ?>"><?= ts_nf($ratio, 2) ?></span></td>
+                    <td><span class="fw-bold <?= $ratioClass ?>"><?= $ratioText ?></span></td>
                     <td>
                         <div class="small"><?= my_datee($dateformat, $row['last_completedat']) ?></div>
                         <div class="small text-muted"><?= my_datee($timeformat, $row['last_completedat']) ?></div>
@@ -948,7 +1079,7 @@ stdhead($lang->viewsnatches['headmessage']);
                     <?php endwhile; ?>
                 <?php else: ?>
                 <tr>
-                    <td colspan="<?= $is_mod ? 13 : 12 ?>" class="text-center py-5">
+                    <td colspan="<?= $is_mod ? 12 : 11 ?>" class="text-center py-5">
                         <div class="text-muted">
                             <i class="fas fa-inbox fa-3x mb-3 d-block"></i>
                             <h5><?= htmlspecialchars($lang->viewsnatches['no_snatches'] ?? 'No snatches found', ENT_QUOTES | ENT_HTML5, 'UTF-8') ?></h5>
@@ -1021,6 +1152,6 @@ window.VS_CONFIG = {
     })(), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>
 };
 </script>
-<script src="<?= $BASEURL ?>/scripts/viewsnatches.js?ver=31"></script>
+<script src="<?= $BASEURL ?>/scripts/viewsnatches.js?ver=32"></script>
 
 <?php stdfoot(); ?>

@@ -68,6 +68,46 @@ function rt_cat_fa(?string $iconRaw, string $title = ''): string
     return '<i class="' . hsafe($cls) . '" title="' . hsafe($title) . '" aria-hidden="true"></i>';
 }
 
+/**
+ * Адрес возврата после входа. Пускает только на свой сайт: чужой хост, javascript:, member.php → ''.
+ * Результат всегда собирается заново от $BASEURL. Общая для обычного входа и для шага 2FA.
+ */
+function login_return_url(string $url): string
+{
+    global $BASEURL;
+
+    $url = trim(str_replace('&amp;', '&', $url));
+    if ($url === '' || preg_match('#[\x00-\x1f\\\\]#', $url)) { return ''; }
+
+    $p    = parse_url($url);
+    $base = parse_url((string)$BASEURL);
+    if ($p === false || !is_array($base)) { return ''; }
+
+    if (isset($p['scheme']) || isset($p['host'])) {
+        $host = static fn(array $u): string => (string)preg_replace('#^www\.#', '', strtolower((string)($u['host'] ?? '')));
+        if (!in_array(strtolower($p['scheme'] ?? 'https'), ['http', 'https'], true) || $host($p) === '' || $host($p) !== $host($base)) {
+            return '';
+        }
+    }
+
+    $path      = (string)($p['path'] ?? '');
+    $base_path = rtrim((string)($base['path'] ?? ''), '/');
+    if ($base_path !== '' && str_starts_with($path, $base_path . '/')) {
+        $path = substr($path, strlen($base_path));
+    }
+    $path = ltrim($path, '/');
+    if ($path === '' || basename($path) === 'member.php') { return ''; }
+
+    $query = (string)($p['query'] ?? '');
+    if (in_array(basename($path), ['newthread.php', 'newreply.php'], true)) {
+        $query = str_replace('&processed=1', '', $query);
+    }
+
+    return $BASEURL . '/' . $path
+        . ($query !== '' ? '?' . $query : '')
+        . (isset($p['fragment']) ? '#' . $p['fragment'] : '');
+}
+
 // ── Avatar upload ──────────────────────────────────────────────────────────
 if (isset($_GET['action']) && $_GET['action'] === 'upload_avatar') {
     $is_ajax = !empty($_SERVER['HTTP_X_REQUESTED_WITH'])
@@ -96,6 +136,12 @@ if (isset($_GET['action']) && $_GET['action'] === 'upload_avatar') {
 
     if ($user_uid !== $uid && !is_mod($usergroups)) {
         $is_ajax ? $json(['ok' => false, 'error' => $lang->member['err_avatar_no_perm']], 403) : exit(hsafe($lang->member['err_avatar_no_perm']));
+    }
+
+    // CSRF: без проверки чужая страница могла сменить аватар (в т.ч. модератору — чужому пользователю)
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !verify_post_check($mybb->get_input('my_post_key'), true)) {
+        $is_ajax ? $json(['ok' => false, 'error' => $lang->global['invalid_post_code'] ?? 'Invalid security token. Refresh the page and try again.'], 403)
+                 : exit(hsafe($lang->global['invalid_post_code'] ?? 'Invalid security token. Refresh the page and try again.'));
     }
 
     if (!isset($_FILES['avatar']) || $_FILES['avatar']['error'] !== UPLOAD_ERR_OK) {
@@ -129,7 +175,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'upload_avatar') {
         $json(['ok' => true, 'url' => $avatar_url, 'width' => $width, 'height' => $height, 'message' => $lang->member['msg_avatar_updated']]);
     }
 
-    header("Location: member.php?action=profile&uid={$uid}");
+    header("Location: member.php?action=profile&id={$uid}");
     exit;
 }
 
@@ -245,27 +291,59 @@ function au_links(array $links): string
     return $out . '</div>';
 }
 
+/**
+ * Постраничный вывод списков вкладки «Торренты» в профиле.
+ * $list: seed | leech | done. Возвращает [номер страницы, offset, HTML пагинатора].
+ * Листается один список за раз, остальные показывают первую страницу.
+ */
+function pf_list_pager(string $list, int $uid, int $total, int $perpage): array
+{
+    global $mybb, $BASEURL;
+
+    $pages = max(1, (int)ceil($total / $perpage));
+    $page  = $mybb->get_input('tlist') === $list ? $mybb->get_input('page', MyBB::INPUT_INT) : 1;
+    $page  = min(max(1, $page), $pages);
+
+    $html = multipage($total, $perpage, $page, $BASEURL . '/member.php?action=profile&id=' . $uid . '&tlist=' . $list . '&page={page}#pf-' . $list);
+
+    return [$page, ($page - 1) * $perpage, $html !== '' ? '<div class="st-pager mt-3">' . $html . '</div>' : ''];
+}
+
 // ── Active swarm ───────────────────────────────────────────────────────────
-function build_user_active_swarm(object $db, int $uid, int $limit = 10): array
+function build_user_active_swarm(object $db, int $uid, int $perpage = 20): array
 {
     global $BASEURL, $dateformat, $timeformat, $lang;
 
-    $uid   = max(0, $uid);
-    $limit = max(1, $limit);
+    $uid     = max(0, $uid);
+    $perpage = max(1, $perpage);
 
-    $render = static function (string $seeder_val) use ($db, $uid, $limit, $BASEURL, $dateformat, $timeformat, $lang): array {
+    // Полное количество (и для счётчиков в шапке, и для страниц)
+    $totals = ['yes' => 0, 'no' => 0];
+    $tq = $db->sql_query_prepared(
+        "SELECT p.seeder, COUNT(*) AS cnt FROM peers p JOIN torrents t ON t.id = p.torrent WHERE p.userid = ? GROUP BY p.seeder",
+        [$uid]
+    );
+    while ($tq && ($tr = $db->fetch_array($tq))) {
+        $totals[$tr['seeder']] = (int)$tr['cnt'];
+    }
+
+    $render = static function (string $seeder_val) use ($db, $uid, $perpage, $totals, $BASEURL, $dateformat, $timeformat, $lang): array {
+        $total = $totals[$seeder_val];
+        [, $offset, $pager] = pf_list_pager($seeder_val === 'yes' ? 'seed' : 'leech', $uid, $total, $perpage);
+
         $sql = "
             SELECT t.id, t.name, t.size, t.category, t.t_image, t.t_link,
                    c.name AS cat_name, c.icon AS cat_icon,
-                   p.uploaded, p.downloaded, p.to_go, p.last_action, p.seeder
+                   p.uploaded, p.downloaded, p.to_go, p.last_action, p.seeder,
+                   p.started, p.uploadoffset, p.downloadoffset
             FROM peers p
             JOIN torrents t ON t.id = p.torrent
             LEFT JOIN categories c ON c.id = t.category
             WHERE p.userid = ? AND p.seeder = ?
-            ORDER BY p.last_action DESC
-            LIMIT ?
+            ORDER BY p.last_action DESC, p.id DESC
+            LIMIT ? OFFSET ?
         ";
-        $res = $db->sql_query_prepared($sql, [$uid, $seeder_val, $limit]);
+        $res = $db->sql_query_prepared($sql, [$uid, $seeder_val, $perpage, $offset]);
 
         if (!$res || $db->num_rows($res) === 0) {
             $icon = $seeder_val === 'yes' ? 'cloud-upload' : 'cloud-download';
@@ -274,14 +352,12 @@ function build_user_active_swarm(object $db, int $uid, int $limit = 10): array
                     <i class="bi bi-' . $icon . ' fs-1 text-secondary opacity-25"></i>
                     <div class="text-muted small">' . hsafe($lang->member['empty_active']) . '</div>
                 </div>
-            </div>', 'count' => 0];
+            </div>', 'count' => $total];
         }
 
         $html = '<div class="d-flex flex-column gap-2">';
-        $cnt  = 0;
 
         while ($r = $db->fetch_array($res)) {
-            $cnt++;
             $id   = (int)$r['id'];
             $name = (string)($r['name'] ?? '');
             $cat  = (string)($r['cat_name'] ?? '');
@@ -299,8 +375,14 @@ function build_user_active_swarm(object $db, int $uid, int $limit = 10): array
                 : min(100, max(0, (int)round((1 - $to_go / $size) * 100)));
             $progress_color = $seeder_val === 'yes' ? 'success' : 'info';
 
-            $upspeed   = (int)($r['upspeed']   ?? 0);
-            $downspeed = (int)($r['downspeed'] ?? 0);
+            // В peers нет колонок скорости: считаем среднюю за сессию (как в topten.php).
+            // *offset = счётчик клиента на момент появления пира.
+            $session_secs = (int)($r['last_action'] ?? 0) - (int)($r['started'] ?? 0);
+            $upspeed = $downspeed = 0;
+            if ($session_secs > 0) {
+                $upspeed   = intdiv(max(0, (int)$r['uploaded']   - (int)$r['uploadoffset']),   $session_secs);
+                $downspeed = intdiv(max(0, (int)$r['downloaded'] - (int)$r['downloadoffset']), $session_secs);
+            }
             $speed_html = '';
             if ($upspeed > 0 || $downspeed > 0) {
                 $speed_html = '<div class="d-flex gap-2 mt-1">'
@@ -359,8 +441,8 @@ function build_user_active_swarm(object $db, int $uid, int $limit = 10): array
             </div>';
         }
 
-        $html .= '</div>';
-        return ['html' => $html, 'count' => $cnt];
+        $html .= '</div>' . $pager;
+        return ['html' => $html, 'count' => $total];
     };
 
     $seed  = $render('yes');
@@ -471,16 +553,17 @@ function build_recent_user_torrents(object $db, int $uid): string
 }
 
 // ── Completed torrents ─────────────────────────────────────────────────────
-function build_user_completed_torrents_from_snatched(object $db, int $uid, int $limit = 10): array
+function build_user_completed_torrents_from_snatched(object $db, int $uid, int $perpage = 20): array
 {
     global $BASEURL, $dateformat, $timeformat, $lang;
 
-    $uid   = max(0, $uid);
-    $limit = max(1, $limit);
+    $uid     = max(0, $uid);
+    $perpage = max(1, $perpage);
 
     $rc    = $db->sql_query_prepared("SELECT COUNT(*) AS cnt FROM snatched s LEFT JOIN torrents t ON (s.torrentid=t.id) INNER JOIN categories c ON (t.category=c.id) WHERE s.finished='yes' AND s.userid=?", [(int)$uid]);
     $rowc  = $rc ? $db->fetch_array($rc) : null;
     $total = (int)($rowc['cnt'] ?? 0);
+    [, $offset, $pager] = pf_list_pager('done', $uid, $total, $perpage);
 
     $sql = "
         SELECT s.torrentid AS id, s.uploaded, s.downloaded, s.completedat, s.last_action,
@@ -490,10 +573,10 @@ function build_user_completed_torrents_from_snatched(object $db, int $uid, int $
         LEFT JOIN torrents t ON (s.torrentid=t.id)
         INNER JOIN categories c ON (t.category=c.id)
         WHERE s.finished='yes' AND s.userid=?
-        ORDER BY s.completedat DESC, s.last_action DESC
-        LIMIT ?
+        ORDER BY s.completedat DESC, s.last_action DESC, s.id DESC
+        LIMIT ? OFFSET ?
     ";
-    $res = $db->sql_query_prepared($sql, [(int)$uid, (int)$limit]);
+    $res = $db->sql_query_prepared($sql, [$uid, $perpage, $offset]);
 
     if (!$res || $db->num_rows($res) === 0) {
         return ['html' => '
@@ -569,7 +652,7 @@ function build_user_completed_torrents_from_snatched(object $db, int $uid, int $
         </div>';
     }
 
-    $html .= '</div>';
+    $html .= '</div>' . $pager;
     return ['html' => $html, 'count' => $total];
 }
 
@@ -1227,7 +1310,7 @@ if ($mybb->input['action'] === 'resetpassword') {
         $userhandler = new UserDataHandler('update');
 
         do {
-            $password = random_str($password_length, $requirecomplexpasswords);
+            $password = random_str($password_length, (int)$requirecomplexpasswords === 1);
             $userhandler->set_data(['uid' => $user['id'], 'username' => $user['username'], 'email' => $user['email'], 'password' => $password]);
             $userhandler->set_validated(true);
             $userhandler->errors = [];
@@ -1298,10 +1381,12 @@ if ($mybb->input['action'] === 'do_login' && $mybb->request_method === 'post') {
         $db->sql_query_prepared("UPDATE users SET loginattempts = loginattempts+1 WHERE id = ?", [$login_user_uid]);
         
 		$username = $mybb->get_input('username');
-        $password = $mybb->get_input('password');
+        // failedlogins() вставляет эти значения в ЛС владельцу. Введённый пароль туда не пишем:
+        // чаще всего это настоящий пароль с опечаткой, и он оседал бы в privatemessages открытым текстом.
+        $password = '********';
 		
 		$ipaddress = get_ip();
-		$md5pw = md5($password);
+		$md5pw = '********';
         $iphost = @gethostbyaddr(USERIPADDRESS);
 		
 		failedlogins('login', false, true, true, $login_user_uid);
@@ -1324,20 +1409,8 @@ if ($mybb->input['action'] === 'do_login' && $mybb->request_method === 'post') {
 		log_login((int)($loginhandler->login_data['id'] ?? 0), 'success');
        
         $plugins->run_hooks('member_do_login_end');
-        $url = $mybb->get_input('url');
-        if (!empty($url) && !str_contains(basename($url), 'member.php') && !preg_match('#^javascript:#i', $url)) {
-            if ((str_contains(basename($url), 'newthread.php') || str_contains(basename($url), 'newreply.php')) && str_contains($url, '&processed=1')) {
-                $url = str_replace('&processed=1', '', $url);
-            }
-            $url = str_replace('&amp;', '&', $url);
-            if (!str_starts_with($url, $BASEURL . '/')) {
-                $url = str_starts_with($url, '/') ? substr($url, 1) : end(explode('/', $url));
-                $url = $BASEURL . '/' . $url;
-            }
-            redirect($url, $lang->member['redirect_loggedin']);
-        } else {
-            redirect('index.php', $lang->member['redirect_loggedin']);
-        }
+        $url = login_return_url($mybb->get_input('url'));
+        redirect($url !== '' ? $url : 'index.php', $lang->member['redirect_loggedin']);
     }
     $plugins->run_hooks('member_do_login_end');
 }
@@ -1372,6 +1445,19 @@ if ($mybb->input['action'] === 'verify_2fa') {
     $max_2fa_attempts = 5;
 
     if ($mybb->request_method === 'post') {
+        verify_post_check($mybb->get_input('my_post_key'));
+
+        // Попытку списываем ДО проверки кода и одним запросом: иначе параллельные POST-ы
+        // читают один и тот же счётчик и обходят лимит.
+        $db->sql_query_prepared(
+            "UPDATE `2fa_pending` SET attempts = attempts + 1 WHERE token = ? AND attempts < ?",
+            [$pending['token'], $max_2fa_attempts]
+        );
+        if ((int)$db->affected_rows() < 1) {
+            totp_clear_pending($pending['token']);
+            redirect('member.php?action=login', $ml('err_2fa_too_many', 'Too many wrong codes. Please sign in again.'));
+        }
+
         // Код приложения (6 цифр) или резервный код (xxxxx-xxxxx) — разбирает totp_check_login()
         $code   = trim($mybb->get_input('totp_code'));
         $method = totp_check_login($uid, $code);
@@ -1403,33 +1489,30 @@ if ($mybb->input['action'] === 'verify_2fa') {
                 ], -1, true);
             }
 
-            $url = $pending['url'];
-            if (!empty($url) && !str_contains(basename($url), 'member.php')) {
-                redirect($url, $lang->member['redirect_loggedin']);
-            } else {
-                redirect('index.php', $lang->member['redirect_loggedin']);
-            }
+            $url = login_return_url((string)$pending['url']);
+            redirect($url !== '' ? $url : 'index.php', $lang->member['redirect_loggedin']);
         } else {
             log_login($uid, 'fail');
 
-            // Счётчик неверных кодов этой попытки входа
-            $db->sql_query_prepared("UPDATE `2fa_pending` SET attempts = attempts + 1 WHERE token = ?", [$pending['token']]);
+            // Счётчик уже увеличен выше
             $attempts = (int)($pending['attempts'] ?? 0) + 1;
 			
-			// Warn account owner — password is correct but 2FA code is wrong
-            require_once INC_PATH . '/functions_pm.php';
-            $user_data = get_user($uid);
-            $pm = [
-              'subject' => $lang->member['pm_2fa_fail_subject'],
-              'message' => ags_fmt($lang->member['pm_2fa_fail_body'], get_ip(), date('Y-m-d H:i:s')),
-              'touid'  => $uid,
-              'sender' => ['uid' => -1],
-            ];
-            send_pm($pm, -1, true);
+			// Warn account owner — password is correct but 2FA code is wrong (one PM per login attempt)
+            if ($attempts === 1) {
+                require_once INC_PATH . '/functions_pm.php';
+                send_pm([
+                    'subject' => $lang->member['pm_2fa_fail_subject'],
+                    'message' => ags_fmt($lang->member['pm_2fa_fail_body'], get_ip(), date('Y-m-d H:i:s')),
+                    'touid'   => $uid,
+                    'sender'  => ['uid' => -1],
+                ], -1, true);
+            }
 
             if ($attempts >= $max_2fa_attempts) {
                 // Лимит исчерпан: эта попытка входа сгорает, нужно снова ввести пароль
                 totp_clear_pending($pending['token']);
+                // +1 к счётчику IP: иначе, зная пароль, можно входить заново и получать по 5 кодов без конца
+                failedlogins('silent', false, false, false, $uid);
                 redirect('member.php?action=login', $ml('err_2fa_too_many', 'Too many wrong codes. Please sign in again.'));
             }
 			
@@ -2088,13 +2171,16 @@ $modoptions = '<section class="st-card mb-3">'
 
     // Swarm & completed
     $recent_user_torrents = build_recent_user_torrents($db, (int)$uid);
-    $swarm          = build_user_active_swarm($db, (int)$uid, 1000);
-    $active_seeds   = (string)$swarm['seed_count'];
-    $active_leeches = (string)$swarm['leech_count'];
+    $pf_perpage     = (int)($ts_perpage ?? 0) > 0 ? (int)$ts_perpage : 20;
+    $swarm          = build_user_active_swarm($db, (int)$uid, $pf_perpage);
+    $active_seeds   = ts_nf($swarm['seed_count']);
+    $active_leeches = ts_nf($swarm['leech_count']);
+    // Открыта страница одного из списков → сразу показываем вкладку «Торренты»
+    $pf_tor_open    = in_array($mybb->get_input('tlist'), ['seed', 'leech', 'done'], true);
     $seeding_now    = $swarm['seed_html'];
     $leeching_now   = $swarm['leech_html'];
 
-    $completed             = build_user_completed_torrents_from_snatched($db, (int)$uid, 10000);
+    $completed             = build_user_completed_torrents_from_snatched($db, (int)$uid, $pf_perpage);
 
     // Claims (NexusPHP: "Claims: N/max" in userdetails)
     require_once INC_PATH . '/functions_claim.php';
@@ -2301,16 +2387,16 @@ $modoptions = '<section class="st-card mb-3">'
     <div class="col-lg-8 min-w-0">
 
       <nav class="pf-tabs mb-3" role="tablist">
-        <button class="active" data-bs-toggle="pill" data-bs-target="#pf-about" type="button" role="tab"><i class="fa-solid fa-user"></i>' . hsafe($lang->member['tab_about']) . '</button>
+        <button class="' . ($pf_tor_open ? '' : 'active') . '" data-bs-toggle="pill" data-bs-target="#pf-about" type="button" role="tab"><i class="fa-solid fa-user"></i>' . hsafe($lang->member['tab_about']) . '</button>
         <button data-bs-toggle="pill" data-bs-target="#pf-forum" type="button" role="tab"><i class="fa-solid fa-comments"></i>' . hsafe($lang->member['tab_forum']) . '<span class="pf-tabs__n">' . ts_nf((int)$memprofile['postnum']) . '</span></button>
-        <button data-bs-toggle="pill" data-bs-target="#pf-torrents" type="button" role="tab"><i class="fa-solid fa-layer-group"></i>' . hsafe($lang->member['tab_torrents']) . '<span class="pf-tabs__n">' . $times_completed_total . '</span></button>
+        <button class="' . ($pf_tor_open ? 'active' : '') . '" data-bs-toggle="pill" data-bs-target="#pf-torrents" type="button" role="tab"><i class="fa-solid fa-layer-group"></i>' . hsafe($lang->member['tab_torrents']) . '<span class="pf-tabs__n">' . $times_completed_total . '</span></button>
         ' . $tab_contact_btn . '
       </nav>
 
       <div class="tab-content">
 
         <!-- About -->
-        <div class="tab-pane fade show active" id="pf-about" role="tabpanel">
+        <div class="tab-pane fade' . ($pf_tor_open ? '' : ' show active') . '" id="pf-about" role="tabpanel">
           ' . $bannedbit . '
           ' . $pf_heatmap . '
           ' . $pf_posters . '
@@ -2348,20 +2434,20 @@ $modoptions = '<section class="st-card mb-3">'
         </div>
 
         <!-- Torrents -->
-        <div class="tab-pane fade" id="pf-torrents" role="tabpanel">
+        <div class="tab-pane fade' . ($pf_tor_open ? ' show active' : '') . '" id="pf-torrents" role="tabpanel">
           <section class="st-card mb-3">
             <div class="st-card__head"><i class="fa-solid fa-cloud-arrow-up"></i>' . hsafe($lang->member['sec_uploaded_torrents']) . '</div>
             <div class="st-card__body pf-tlist">' . $recent_user_torrents . '</div>
           </section>
-          <section class="st-card mb-3">
+          <section class="st-card mb-3" id="pf-seed" style="scroll-margin-top:5rem">
             <div class="st-card__head"><i class="fa-solid fa-arrow-up"></i>' . hsafe($lang->member['sec_seeding_now']) . '<span class="st-badge st-soft-success ms-auto">' . $active_seeds . '</span></div>
             <div class="st-card__body pf-tlist">' . $seeding_now . '</div>
           </section>
-          <section class="st-card mb-3">
+          <section class="st-card mb-3" id="pf-leech" style="scroll-margin-top:5rem">
             <div class="st-card__head"><i class="fa-solid fa-arrow-down"></i>' . hsafe($lang->member['sec_leeching_now']) . '<span class="st-badge st-soft-danger ms-auto">' . $active_leeches . '</span></div>
             <div class="st-card__body pf-tlist">' . $leeching_now . '</div>
           </section>
-          <section class="st-card">
+          <section class="st-card" id="pf-done" style="scroll-margin-top:5rem">
             <div class="st-card__head"><i class="fa-solid fa-circle-check"></i>' . hsafe($lang->member['sec_completed_recently']) . '<span class="st-badge st-soft-primary ms-auto">' . $times_completed_total . '</span></div>
             <div class="st-card__body pf-tlist">' . $completed_list . '</div>
           </section>
@@ -2523,11 +2609,14 @@ if ($mybb->input['action'] === 'do_emailuser' && $mybb->request_method === 'post
 
     
 
-    $query   = $db->sql_query_prepared("SELECT id, username, email, hideemail FROM users WHERE id = ?", [$mybb->get_input('id', MyBB::INPUT_INT)]);
+    $query   = $db->sql_query_prepared("SELECT id, username, email, hideemail, ignorelist FROM users WHERE id = ?", [$mybb->get_input('id', MyBB::INPUT_INT)]);
     $to_user = $query ? $db->fetch_array($query) : null;
 
-    if (!$to_user['username']) { stderr($lang->member['error_invalidusername']); }
+    if (empty($to_user['id'])) { stderr($lang->member['error_invaliduser']); }
     if ($to_user['hideemail'] != 0) { stderr($lang->member['error_hideemail']); }
+    if ($to_user['ignorelist'] && str_contains(',' . $to_user['ignorelist'] . ',', ',' . $CURUSER['id'] . ',') && $usergroups['cansendemailoverride'] != 1) {
+        print_no_permission();
+    }
 
     if ($CURUSER['id']) {
         $mybb->input['fromemail'] = $CURUSER['email'];
@@ -2579,10 +2668,10 @@ if ($mybb->input['action'] === 'emailuser') {
 
     $query   = $db->sql_query_prepared("SELECT id, username, email, hideemail, ignorelist FROM users WHERE id = ?", [$mybb->get_input('id', MyBB::INPUT_INT)]);
     $to_user = $query ? $db->fetch_array($query) : null;
+    if (empty($to_user['id'])) { stderr($lang->member['error_invaliduser']); }
     $to_user['username'] = htmlspecialchars_uni($to_user['username']);
     $email_user = sprintf($lang->member['email_user'], $to_user['username']);
 
-    if (!$to_user['id'])          { stderr($lang->member['error_invaliduser']); }
     if ($to_user['hideemail'] != 0) { stderr($lang->member['error_hideemail']); }
     if ($to_user['ignorelist'] && str_contains(',' . $to_user['ignorelist'] . ',', ',' . $CURUSER['id'] . ',') && $usergroups['cansendemailoverride'] != 1) {
         print_no_permission();

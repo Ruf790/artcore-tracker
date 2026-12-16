@@ -16,10 +16,9 @@ function rfc822(int $date, string $timezone): string
 
 function geturl(): string
 {
-    $thisURL = $_SERVER['SCRIPT_NAME'] ?? '';
-    $thisURL = str_replace('/rss.php', '', $thisURL);
-    $protocol = ($_SERVER['HTTPS'] ?? 'off') === 'on' ? 'https://' : 'http://';
-    return $protocol . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $thisURL;
+    // Адрес сайта из настроек: раньше брался заголовок Host, который присылает клиент
+    global $BASEURL;
+    return rtrim((string)$BASEURL, '/');
 }
 
 function printrss(string $timezone, int $showrows, string $feedtype, string $categories): void
