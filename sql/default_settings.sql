@@ -11,6 +11,8 @@
 --   {{SMTP_USER}}       — user@gmail.com
 --   {{SMTP_PASS}}       — smtp password
 --   {{SMTP_PORT}}       — 587
+--   {{MAIL_HANDLER}}    — smtp (SMTP host is filled in) / mail
+--   {{SECURE_SMTP}}     — 1 = SSL (port 465), 2 = TLS (other ports)
 --   {{DB_HOST}}         — localhost
 --   {{DB_USER}}         — db username
 --   {{DB_PASS}}         — db password
@@ -126,12 +128,12 @@ INSERT IGNORE INTO `settings` (`name`, `value`) VALUES
 ('mycodemessagelength',   '1'),
 
 -- ── Mail / SMTP ───────────────────────────────────────────────────────────────
-('mail_handler',          'mail'),
-('smtp_host', ''),
-('smtp_user', ''),
-('smtp_pass', ''),
-('smtp_port', '587'),
-('secure_smtp',           '2'),
+('mail_handler',          '{{MAIL_HANDLER}}'),
+('smtp_host',             '{{SMTP_HOST}}'),
+('smtp_user',             '{{SMTP_USER}}'),
+('smtp_pass',             '{{SMTP_PASS}}'),
+('smtp_port',             '{{SMTP_PORT}}'),
+('secure_smtp',           '{{SECURE_SMTP}}'),
 ('mail_logging',          '2'),
 ('mail_message_id',       '1'),
 ('mail_queue_limit',      '10'),
@@ -151,13 +153,12 @@ INSERT IGNORE INTO `settings` (`name`, `value`) VALUES
 
 -- ── Announce ──────────────────────────────────────────────────────────────────
 ('nc',                    'no'),
-('bannedclientdetect',    'no'),
 ('checkconnectable',      'no'),
 ('checkip',               'no'),
 ('announce_wait',         '0'),
 ('announce_interval',     '900'),
-('max_rate',              '2097152'),
-('allowed_clients',       '-UT1610-,-AZ3034-,-UT1750-'),
+('max_peers_per_user',    '3'),
+('max_leech_per_user',    '1'),
 
 -- ── DB (for announce / cron scripts) ─────────────────────────────────────────
 ('mysql_host',            '{{DB_HOST}}'),
