@@ -98,10 +98,19 @@
         refresh();
     });
 
+    const visibleOrphans = () => boxes().filter(b => itemOf(b).dataset.owner === '0' && isVisible(b));
+
     orphansBtn?.addEventListener('click', () => {
-        boxes().forEach(b => {
-            if (itemOf(b).dataset.owner === '0' && isVisible(b)) setBox(b, true);
-        });
+        // The current filter may hide them: switch back to "All" first
+        if (!visibleOrphans().length) document.querySelector('.ma-filter[data-filter="all"]')?.click();
+
+        const list = visibleOrphans();
+        if (!list.length) {
+            // None on this page, but there are some on other pages: open the orphan list
+            if (form.dataset.orphansUrl) window.location.href = form.dataset.orphansUrl;
+            return;
+        }
+        list.forEach(b => setBox(b, true));
         refresh();
     });
 
@@ -170,6 +179,8 @@
             cancelButtonText: '<i class="fa-solid fa-xmark me-2"></i>' + esc(t('btn_cancel', 'Cancel'))
         }).then(r => { if (r.isConfirmed) go(); });
     });
+
+    if (form.dataset.autoselect) visibleOrphans().forEach(b => setBox(b, true));
 
     refresh();
 })();

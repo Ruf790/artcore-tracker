@@ -58,6 +58,8 @@
         const kpiAllow  = root.querySelector('[data-kpi="allowed"]');
         const kpiBlock  = root.querySelector('[data-kpi="blocked"]');
         const resetBtn  = form.querySelector("button[type='reset']");
+        // Mode radios, minimum-version fields and the "add a client" row count as changes too
+        const tracked   = Array.from(form.querySelectorAll('[data-aa-track]'));
 
         let currentFilter = 'all';
         let submitting = false;
@@ -80,8 +82,19 @@
             }
         }
 
+        function fieldChanged(el) {
+            if (el.type === 'radio' || el.type === 'checkbox') {
+                return el.checked !== el.defaultChecked && el.checked;   // a radio group counts once
+            }
+            if (el.tagName === 'SELECT') {
+                return Array.from(el.options).some(function (o) { return o.selected !== o.defaultSelected; });
+            }
+            return el.value !== el.defaultValue;
+        }
+
         function dirtyCount() {
-            return boxes.filter(function (b) { return b.checked !== b.defaultChecked; }).length;
+            return boxes.filter(function (b) { return b.checked !== b.defaultChecked; }).length
+                + tracked.filter(fieldChanged).length;
         }
 
         function refresh() {
@@ -125,6 +138,10 @@
                 paint(box);
                 refresh();
             });
+        });
+
+        tracked.forEach(function (el) {
+            el.addEventListener(el.tagName === 'SELECT' || el.type === 'radio' ? 'change' : 'input', refresh);
         });
 
         if (search) {
@@ -193,8 +210,10 @@
             if (submitting) {
                 return;
             }
+            // Only a whitelist with nothing allowed locks everybody out
+            const modeEl = form.querySelector("input[name='mode']:checked");
             const anyAllowed = boxes.some(function (b) { return b.checked; });
-            if (anyAllowed) {
+            if (anyAllowed || !modeEl || modeEl.value !== 'whitelist') {
                 submitting = true;
                 return;
             }
