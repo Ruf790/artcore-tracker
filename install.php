@@ -1,6 +1,6 @@
 <?php
 /**
- * Installer v2.1.7
+ * Installer v2.1.10
  * 
  */
 
@@ -12,6 +12,20 @@ error_reporting(E_ALL);
 ini_set('display_errors', '0');
 ini_set('log_errors', '1');
 ini_set('error_log', __DIR__ . '/install_error.log');
+
+// ── Версия PHP ──────────────────────────────────────────────────────────────
+// Проверяем до подключения include/functions.php: файлы трекера используют
+// readonly-классы и enum, на старом PHP они не разбираются, и вместо
+// страницы требований была бы пустая страница с кодом 500.
+const INSTALLER_MIN_PHP = '8.2.0';
+if (version_compare(PHP_VERSION, INSTALLER_MIN_PHP, '<')) {
+    $m = 'PHP ' . INSTALLER_MIN_PHP . ' or newer is required, this server runs ' . PHP_VERSION
+       . '. / Нужен PHP ' . INSTALLER_MIN_PHP . ' или новее, на сервере ' . PHP_VERSION . '.';
+    if (PHP_SAPI === 'cli') { fwrite(STDERR, $m . PHP_EOL); exit(4); }
+    http_response_code(500);
+    header('Content-Type: text/plain; charset=utf-8');
+    exit($m);
+}
 
 // Запущены ли мы из консоли (php install.php --config=install.json).
 $IS_CLI = (PHP_SAPI === 'cli');
@@ -127,7 +141,7 @@ define('INSTALL_MODE', true);
 require_once INC_PATH . '/functions.php';
 require_once INC_PATH . '/functions_user.php';
 
-define('INSTALLER_VERSION', '2.1.7');
+define('INSTALLER_VERSION', '2.1.10');
 define('LOCK_FILE', __DIR__ . '/install.lock');
 // Файл «установка идёт прямо сейчас» (защита от параллельных установок). Живёт, пока
 // шаги приходят чаще, чем раз в INSTALL_RUN_TTL секунд; после finalize удаляется.
@@ -143,7 +157,7 @@ const INSTALLER_SCHEMA_VERSION = '1';
 // INSTALLER_TRUSTED_PROXIES (через запятую).
 const INSTALLER_TRUSTED_PROXIES = [];
 
-// Необязательная защита самого установщика (по умолчанию выключена):
+// Защита самого установщика (ключ-файл включён по умолчанию, список IP — нет):
 //  • INSTALLER_REQUIRE_KEY = true (по умолчанию) — перед установкой нужно создать
 //    на сервере пустой файл со случайным именем, показанным на экране
 //    (подтверждение доступа к файловой системе). Переменная окружения
@@ -243,7 +257,7 @@ function i18n_ru(): array
         'Start Over' => 'Начать заново',
         'Already Installed' => 'Уже установлено',
         'Installation Locked' => 'Установка заблокирована',
-        'Mybb Based Torrent Tracker is already installed and configured.' => 'Mybb Based Torrent Tracker уже установлен и настроен.',
+        'ArtCore Tracker is already installed and configured.' => 'ArtCore Tracker уже установлен и настроен.',
         'To reinstall, delete <code>install.lock</code> from the server via FTP/SSH/RDP, then reload this page.' => 'Чтобы переустановить, удалите <code>install.lock</code> с сервера через FTP/SSH/RDP и обновите страницу.',
         'Warning!' => 'Внимание!',
         'Reinstalling will overwrite your current settings and data.' => 'Переустановка перезапишет текущие настройки и данные.',
@@ -255,7 +269,7 @@ function i18n_ru(): array
         'Continue to Database Setup' => 'Перейти к настройке базы данных',
         'Please fix the issues above before continuing' => 'Исправьте указанные выше проблемы, чтобы продолжить',
         'Recheck' => 'Проверить снова',
-        'PHP Version ≥ 8.0' => 'PHP версии ≥ 8.0',
+        'PHP Version ≥ 8.2 (8.4+ recommended)' => 'PHP версии ≥ 8.2 (рекомендуется 8.4+)',
         'OK' => 'OK',
         'Missing' => 'Отсутствует',
         'DB base driver' => 'Базовый драйвер БД',
@@ -299,11 +313,11 @@ function i18n_ru(): array
         'Admin:' => 'Админ:',
         'Warning:' => 'Внимание:',
         'This will create all database tables and config files. Cannot be undone.' => 'Будут созданы все таблицы базы данных и файлы конфигурации. Отменить это действие нельзя.',
-        'Install Mybb Based Torrent Tracker Now!' => 'Установить Mybb Based Torrent Tracker!',
+        'Install ArtCore Tracker Now!' => 'Установить ArtCore Tracker!',
         'Starting…' => 'Запуск…',
         'All steps completed — redirecting…' => 'Все шаги выполнены — переход…',
         'Installation Complete!' => 'Установка завершена!',
-        'Mybb Based Torrent Tracker has been successfully installed and configured.' => 'Mybb Based Torrent Tracker успешно установлен и настроен.',
+        'ArtCore Tracker has been successfully installed and configured.' => 'ArtCore Tracker успешно установлен и настроен.',
         'You\'re already logged in!' => 'Вы уже вошли в систему!',
         'An auto-login cookie was set for your new admin account — just hit the button below, no need to fill in the login form.' => 'Для нового аккаунта администратора установлена cookie автовхода — просто нажмите кнопку ниже, форму входа заполнять не нужно.',
         'Security:' => 'Безопасность:',
@@ -348,10 +362,16 @@ function i18n_ru(): array
         'Username must be 3–40 characters and must not contain : < > & " \' or control characters.' => 'Логин: 3–40 символов, без : < > & " \' и управляющих символов.',
         'Admin email is required.' => 'Укажите email администратора.',
         'Admin email is not a valid address.' => 'Email администратора указан некорректно.',
+        'Admin email is too long (64 characters at most).' => 'Email администратора слишком длинный (не больше 64 символов).',
         'Password must be at least 8 characters.' => 'Пароль должен быть не короче 8 символов.',
         'Passwords do not match.' => 'Пароли не совпадают.',
         'Details were saved to install_error.log — check the log on the server.' => 'Подробности сохранены в install_error.log — проверьте лог на сервере.',
         'Cannot connect to the database. Please check your credentials' => 'Не удаётся подключиться к базе данных. Проверьте данные доступа',
+        'The database password is empty. The tracker does not work with an empty password — set one for this database user.' => 'Пароль базы данных пустой. Трекер не работает с пустым паролем — задайте пароль этому пользователю БД.',
+        'Fill in the database host, name and username.' => 'Заполните хост, имя базы данных и имя пользователя.',
+        'The database server rejected the username or password.' => 'Сервер БД отклонил имя пользователя или пароль.',
+        'Database “{name}” does not exist or this user has no access to it.' => 'База «{name}» не существует или у этого пользователя нет к ней доступа.',
+        'The database server does not respond at {host}. Check the address, the port and that MySQL is running.' => 'Сервер БД не отвечает по адресу {host}. Проверьте адрес, порт и что MySQL запущен.',
         'Database connection failed' => 'Ошибка подключения к базе данных',
         'Failed to insert default settings' => 'Не удалось записать настройки по умолчанию',
         'Failed to import sql/install_data.sql' => 'Не удалось импортировать sql/install_data.sql',
@@ -429,8 +449,8 @@ function i18n_ru(): array
         'The Site URL uses {a}, but this page was opened over {b}. If HTTPS is terminated by a reverse proxy, add the proxy IP to INSTALLER_TRUSTED_PROXIES; otherwise login cookies may be rejected by the browser.' => 'Адрес сайта использует {a}, а эта страница открыта по {b}. Если HTTPS завершается на обратном прокси, добавьте его IP в INSTALLER_TRUSTED_PROXIES; иначе браузер может отклонять cookie входа.',
         'The Site URL is correct — continue anyway' => 'Адрес сайта верный — продолжить',
         'Web server: {name}' => 'Веб-сервер: {name}',
-        'nginx ignores .htaccess files: closing sql/, torrents/, cache/, uploads/ and the log from the web must be configured in nginx itself (examples are shown on the last step).' => 'nginx игнорирует файлы .htaccess: закрыть sql/, torrents/, cache/, uploads/ и лог от веба нужно в самом nginx (примеры — на последнем шаге).',
-        'IIS ignores .htaccess files: restrict access to sql/, torrents/, cache/ and uploads/ with request filtering (web.config).' => 'IIS игнорирует файлы .htaccess: ограничьте доступ к sql/, torrents/, cache/ и uploads/ через фильтрацию запросов (web.config).',
+        'nginx ignores .htaccess files: closing sql/, cache/, config/, .torrent files, scripts in uploads/ and the log from the web must be configured in nginx itself (examples are shown on the last step).' => 'nginx игнорирует файлы .htaccess: закрыть sql/, cache/, config/, файлы .torrent, скрипты в uploads/ и лог от веба нужно в самом nginx (примеры — на последнем шаге).',
+        'IIS ignores .htaccess files: restrict access to sql/, cache/, config/, .torrent files and scripts in uploads/ with request filtering (web.config).' => 'IIS игнорирует файлы .htaccess: ограничьте доступ к sql/, cache/, config/, файлам .torrent и скриптам в uploads/ через фильтрацию запросов (web.config).',
         'The built-in PHP server is for development only and ignores .htaccess files.' => 'Встроенный сервер PHP предназначен только для разработки и игнорирует файлы .htaccess.',
         '.htaccess protection works if AllowOverride is enabled; the installer verifies it at the end.' => 'Защита через .htaccess работает при включённом AllowOverride; в конце установщик это проверит.',
         'Could not detect how .htaccess is handled; the installer verifies the protection at the end.' => 'Не удалось определить, как обрабатывается .htaccess; в конце установщик проверит защиту.',
@@ -456,7 +476,7 @@ function i18n_ru(): array
         'Enter a valid Site Email first — the test message is sent to it.' => 'Сначала укажите корректный Email сайта — тестовое письмо отправляется на него.',
         'Existing tracker tables in this database will be renamed to bak_* before the installation starts.' => 'Существующие таблицы трекера в этой базе будут переименованы в bak_* перед началом установки.',
         'Fair' => 'Средний',
-        'Files in torrents/ can be downloaded directly, bypassing passkey checks. Block /torrents/ in the web server config (see below).' => 'Файлы из torrents/ скачиваются напрямую, в обход проверки passkey. Закройте /torrents/ в настройках веб-сервера (примеры ниже).',
+        'Files in torrents/ can be downloaded directly, bypassing passkey checks. Block .torrent files there in the web server config (see below), not the whole folder: posters and screenshots are served from it.' => 'Файлы из torrents/ скачиваются напрямую, в обход проверки passkey. Закройте в этой папке файлы .torrent в настройках веб-сервера (примеры ниже), но не папку целиком: из неё открываются постеры и скриншоты.',
         'Functions in disable_functions' => 'Функции в disable_functions',
         'Good' => 'Хороший',
         'Leave the host empty to send mail with PHP mail(). The test message is sent to the Site Email. Port 465 uses SSL, other ports use STARTTLS.' => 'Оставьте хост пустым, чтобы отправлять почту через PHP mail(). Тестовое письмо уходит на Email сайта. Порт 465 — SSL, остальные порты — STARTTLS.',
@@ -533,6 +553,7 @@ function js_i18n(): array
         'Table {n} / {total}',
         'Step {n} / {total}',
         'Installation complete!',
+        'Done',
         'Start Over',
         'Delete install.php from the server right now? This cannot be undone.',
         'Deleting...',
@@ -1051,6 +1072,9 @@ function installer_is_authed(): bool
 {
     if (PHP_SAPI === 'cli' || !installer_key_required() || !empty($_SESSION['auth_ok'])) return true;
     $f = __DIR__ . '/' . installer_key_name();
+    clearstatcache();
+    // Windows при скрытых расширениях незаметно создаёт «….key.txt» — принимаем и его.
+    if (!is_file($f) && is_file($f . '.txt')) $f .= '.txt';
     if (is_file($f)) {
         @unlink($f);
         session_regenerate_id(true);
@@ -1066,7 +1090,7 @@ function installer_simple_page(string $title, string $inner): string
     global $LANG;
     return '<!DOCTYPE html><html lang="' . htmlspecialchars((string)$LANG) . '"><head><meta charset="UTF-8">'
         . '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
-        . '<title>' . htmlspecialchars($title) . ' | Mybb Based Torrent Tracker</title>'
+        . '<title>' . htmlspecialchars($title) . ' | ArtCore Tracker</title>'
         . cdn_head_tags()
         . '<style>body{background:radial-gradient(circle at top left,#eef0fd 0%,#f7f7fb 55%,#fff 100%);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}'
         . '.box{max-width:640px;margin:8vh auto;padding:2rem;background:#fff;border-radius:1.25rem;box-shadow:0 25px 60px -12px rgba(0,0,0,.2)}'
@@ -1178,6 +1202,7 @@ function installer_validate_admin(array $a): array
     }
     if (!$a['email'])    $errors[] = t('Admin email is required.');
     elseif (!filter_var($a['email'], FILTER_VALIDATE_EMAIL)) $errors[] = t('Admin email is not a valid address.');
+    elseif (strlen($a['email']) > 64) $errors[] = t('Admin email is too long (64 characters at most).');
     if (strlen($a['password']) < 8) {
         $errors[] = t('Password must be at least 8 characters.');
     } elseif (($why = installer_password_problem($a['password'], $a['username'], $a['email'])) !== null) {
@@ -1188,6 +1213,48 @@ function installer_validate_admin(array $a): array
 }
 
 // ── База данных: создание, проверка прав, конфликты ──────────────────────────
+
+/**
+ * Проверяет подключение напрямую через mysqli и возвращает понятную причину
+ * отказа (или null). Нужна до getDb(): класс БД трекера при неудаче сам
+ * печатает страницу «System Error» и завершает скрипт, форма при этом теряется.
+ */
+function installer_connection_problem(array $cfg): ?string
+{
+    foreach (['hostname', 'database', 'username', 'password'] as $f) {
+        // Так же проверяет и DB_MySQLi::connect(): пустой пароль он не принимает.
+        if (empty($cfg[$f])) {
+            return $f === 'password'
+                ? t('The database password is empty. The tracker does not work with an empty password — set one for this database user.')
+                : t('Fill in the database host, name and username.');
+        }
+    }
+    $host = (string)$cfg['hostname'];
+    $port = (int)(ini_get('mysqli.default_port') ?: 3306);
+    if (substr_count($host, ':') === 1 && preg_match('/^(.+):(\d{1,5})$/', $host, $m)) {
+        $host = $m[1];
+        $port = (int)$m[2];
+    }
+    try {
+        $c = new mysqli($host, (string)$cfg['username'], (string)$cfg['password'], '', $port);
+        $no = $c->connect_errno;
+        if (!$no) {
+            try { $ok = $c->select_db((string)$cfg['database']); $no = $ok ? 0 : $c->errno; }
+            catch (mysqli_sql_exception $e) { $no = $e->getCode(); error_log('[installer] select_db: ' . $e->getMessage()); }
+            $c->close();
+        }
+    } catch (mysqli_sql_exception $e) {
+        $no = $e->getCode();
+        error_log('[installer] connection test: ' . $e->getMessage());
+    }
+    return match (true) {
+        !$no                                    => null,
+        in_array($no, [1045, 1698], true)       => t('The database server rejected the username or password.'),
+        in_array($no, [1044, 1049], true)       => t('Database “{name}” does not exist or this user has no access to it.', ['name' => (string)$cfg['database']]),
+        in_array($no, [2002, 2003, 2005], true) => t('The database server does not respond at {host}. Check the address, the port and that MySQL is running.', ['host' => (string)$cfg['hostname']]),
+        default                                 => t('Cannot connect to the database. Please check your credentials') . ' (#' . $no . ')',
+    };
+}
 
 /** Создаёт БД (если у пользователя есть право CREATE на сервере). */
 function installer_create_database(array $cfg): void
@@ -1622,7 +1689,7 @@ function probe_announce(string $url): string
 function installer_build_report(): string
 {
     $L = [];
-    $L[] = 'Mybb Based Torrent Tracker: installation report';
+    $L[] = 'ArtCore Tracker: installation report';
     $L[] = 'Installer: v' . INSTALLER_VERSION . ' | ' . date('Y-m-d H:i:s T');
     $L[] = 'PHP: ' . PHP_VERSION . ' (' . PHP_SAPI . ') | OS: ' . PHP_OS_FAMILY;
     $L[] = 'Database server: ' . ($_SESSION['db_info']['server'] ?? 'n/a');
@@ -1659,7 +1726,11 @@ function installer_cli_main(array $opts): void
     if (isset($opts['help']) || empty($opts['config'])) {
         $say('Usage: php install.php --config=install.json [--lang=en|ru]');
         $say('Secrets may be passed via env: INSTALL_DB_PASS, INSTALL_ADMIN_PASS, INSTALL_SMTP_PASS.');
-        $say('See install.config.example.json for the config format.');
+        $say('Example install.json:');
+        $say('{"db":{"host":"localhost","name":"tracker","user":"tracker","pass":"..."},' . PHP_EOL
+           . ' "site":{"name":"My Tracker","url":"https://example.com","email":"admin@example.com","timezone":"2",' . PHP_EOL
+           . '         "smtp":{"host":"","user":"","pass":"","port":587}},' . PHP_EOL
+           . ' "admin":{"username":"Admin","email":"admin@example.com","password":"..."}}');
         exit(isset($opts['help']) ? 0 : 2);
     }
     if (file_exists(LOCK_FILE)) $die('Installer is locked: install.lock exists. Delete it to reinstall.', 3);
@@ -1726,6 +1797,7 @@ function installer_cli_main(array $opts): void
 
     try {
         if (!empty($d['create'])) installer_create_database($_SESSION['db']);
+        if (($cp = installer_connection_problem($_SESSION['db'])) !== null) $die('Database error: ' . $cp, 4);
         $db = getDb();
         $db->sql_query_prepared('SELECT 1');
         $_SESSION['db_info'] = detect_db_info($db);
@@ -1940,6 +2012,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['ajax_action'] ?? '') === '
         exit;
     }
     if (file_exists(LOCK_FILE)) {
+        // Последний шаг выполнен, но его ответ потерялся: для этой сессии это успех.
+        if (!empty($_SESSION['just_installed'])) {
+            echo json_encode(['status' => 'ok', 'label' => t('Finalizing'), 'message' => t('Installation locked and complete'), 'elapsed_ms' => 0]);
+            exit;
+        }
         echo json_encode(['status' => 'fail', 'label' => t('Security'), 'message' => t('Installer is locked.'), 'elapsed_ms' => 0]);
         exit;
     }
@@ -1957,7 +2034,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['ajax_action'] ?? '') === '
     $index    = (int)($_POST['step_index'] ?? -1);
     $expected = (int)($_SESSION['inst_next'] ?? 0);
     if ($index !== $expected) {
-        echo json_encode(['status' => 'fail', 'label' => t('Security'), 'message' => t('Steps must run in order — expected step {n}.', ['n' => $expected + 1]), 'elapsed_ms' => 0], JSON_UNESCAPED_UNICODE);
+        echo json_encode(['status' => 'fail', 'label' => t('Security'), 'message' => t('Steps must run in order — expected step {n}.', ['n' => $expected + 1]), 'elapsed_ms' => 0, 'expected' => $expected], JSON_UNESCAPED_UNICODE);
         exit;
     }
     // Перед самым первым шагом — удаляем старые таблицы, если пользователь
@@ -2005,7 +2082,7 @@ if (file_exists(LOCK_FILE) && !$justInstalled) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>🔒 ' . t('Already Installed') . ' | Mybb Based Torrent Tracker</title>
+    <title>🔒 ' . t('Already Installed') . ' | ArtCore Tracker</title>
     ' . cdn_head_tags() . '
     <style>
         body { background: radial-gradient(circle at top left, #eef0fd 0%, #f7f7fb 55%, #ffffff 100%); }
@@ -2023,10 +2100,10 @@ if (file_exists(LOCK_FILE) && !$justInstalled) {
     <div class="container" style="max-width:550px;">
         <div class="lock-card p-5">
             <div class="text-center mb-4">
-                <div class="lock-icon mb-3"><i class="fas fa-lock-circle fa-4x text-danger"></i></div>
+                <div class="lock-icon mb-3"><i class="fas fa-lock fa-4x text-danger"></i></div>
                 <div class="mb-3"><span class="badge bg-danger bg-opacity-10 text-danger px-3 py-2 rounded-pill"><i class="fas fa-shield-alt me-2"></i>' . t('Installation Locked') . '</span></div>
                 <h2 class="fw-bold mb-2" style="color:#1a1a2e;">' . t('Already Installed') . '</h2>
-                <p class="text-muted mb-1">' . t('Mybb Based Torrent Tracker is already installed and configured.') . '</p>
+                <p class="text-muted mb-1">' . t('ArtCore Tracker is already installed and configured.') . '</p>
                 <p class="text-muted">' . t('To reinstall, delete <code>install.lock</code> from the server via FTP/SSH/RDP, then reload this page.') . '</p>
             </div>
             <hr class="my-4">
@@ -2150,7 +2227,11 @@ elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         try {
             if ($createDb) installer_create_database($_SESSION['db']);
-            $db = getDb();
+            $connProblem = installer_connection_problem($_SESSION['db']);
+            $db = $connProblem === null ? getDb() : null;
+            if ($db === null) {
+                $errors[] = $connProblem ?? t('Cannot connect to the database. Please check your credentials');
+            } else {
             // Simple test: version query
             $db->sql_query_prepared("SELECT 1");
             $_SESSION['db_info'] = detect_db_info($db);
@@ -2175,6 +2256,7 @@ elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     unset($_SESSION['install_log'], $_SESSION['install_ctx']);
                     header('Location: install.php?step=3'); exit;
                 }
+            }
             }
         } catch (Throwable $e) {
             $errors[] = safe_error('Cannot connect to the database. Please check your credentials', $e);
@@ -2340,7 +2422,8 @@ CREATE TABLE IF NOT EXISTS `awaitingactivation` (
   `type` char(1) NOT NULL DEFAULT '',
   `validated` tinyint(1) NOT NULL DEFAULT '0',
   `misc` varchar(255) NOT NULL DEFAULT '',
-  PRIMARY KEY (`aid`)
+  PRIMARY KEY (`aid`),
+  KEY `uid` (`uid`,`type`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `banfilters` (
@@ -2488,7 +2571,8 @@ CREATE TABLE IF NOT EXISTS `cheat_attempts` (
   `reason` varchar(64) NOT NULL DEFAULT '',
   `detail` varchar(512) NOT NULL DEFAULT '',
   `severity` enum('low','medium','high') NOT NULL DEFAULT 'medium',
-  PRIMARY KEY (`id`)
+  PRIMARY KEY (`id`),
+  KEY `uid_torrent_added` (`uid`,`torrentid`,`added`)
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `claims` (
@@ -2724,7 +2808,7 @@ CREATE TABLE IF NOT EXISTS `invites` (
 
 CREATE TABLE IF NOT EXISTS `loginattempts` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
-  `ip` char(15) NOT NULL DEFAULT '',
+  `ip` varchar(45) NOT NULL DEFAULT '',
   `added` int unsigned NOT NULL DEFAULT '0',
   `banned` enum('yes','no') NOT NULL DEFAULT 'no',
   `attempts` int unsigned NOT NULL DEFAULT '0',
@@ -2939,7 +3023,8 @@ CREATE TABLE IF NOT EXISTS `screenshots` (
   `filename` varchar(255) NOT NULL,
   `uploaded_at` int unsigned NOT NULL DEFAULT '0',
   `sort_order` int NOT NULL DEFAULT '0',
-  PRIMARY KEY (`id`)
+  PRIMARY KEY (`id`),
+  KEY `torrent_sort` (`torrent_id`,`sort_order`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `searchlog` (
@@ -3367,8 +3452,8 @@ CREATE TABLE IF NOT EXISTS `threadviews` (
 
 CREATE TABLE IF NOT EXISTS `unbanrequests` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
-  `ip` char(15) NOT NULL DEFAULT '',
-  `realip` char(15) NOT NULL DEFAULT '',
+  `ip` varchar(45) NOT NULL DEFAULT '',
+  `realip` varchar(45) NOT NULL DEFAULT '',
   `email` char(64) NOT NULL DEFAULT '',
   `comment` text NOT NULL,
   `added` int unsigned NOT NULL DEFAULT '0',
@@ -3515,6 +3600,7 @@ CREATE TABLE IF NOT EXISTS `users` (
   `exam_active` tinyint UNSIGNED NOT NULL DEFAULT '0',
   PRIMARY KEY (`id`),
   UNIQUE KEY `username` (`username`),
+  KEY `email` (`email`),
   KEY `passkey` (`passkey`),
   KEY `uploaded` (`uploaded`),
   KEY `added` (`added`),
@@ -3732,6 +3818,20 @@ function getInstallSteps(): array
 }
 
 /**
+ * Запрос для шагов установки: при ошибке SQL бросает исключение. Без флага
+ * hide_errors класс БД сам печатает HTML-страницу ошибки и завершает скрипт:
+ * до catch дело не доходит, а браузер вместо причины видит «некорректный ответ».
+ */
+function installer_exec($db, string $sql, array $params = []): mixed
+{
+    $r = $db->sql_query_prepared($sql, $params, 1);
+    if ($r === false) {
+        throw new RuntimeException('SQL error #' . (int)$db->error_number() . ': ' . (string)$db->error_string());
+    }
+    return $r;
+}
+
+/**
  * Выполняет РОВНО ОДИН шаг установки по индексу и сразу возвращает результат.
  * Каждый вызов - собственный HTTP-запрос/ответ (AJAX из install.php?step=5),
  * поэтому setcookie() в шаге 'admin' отрабатывает нормально (заголовки этого
@@ -3795,7 +3895,8 @@ function executeInstallStep(int $index): array
                     ['UltraHD', 'fa-solid fa-satellite-dish'],
                 ];
                 foreach ($cats as $cat) {
-                    $db->sql_query_prepared(
+                    installer_exec(
+                       $db,
                        'INSERT IGNORE INTO categories (name, icon, type) VALUES (?, ?, ?)',
                         [$cat[0], $cat[1], 'c']
                     );
@@ -3804,7 +3905,8 @@ function executeInstallStep(int $index): array
             }
 
             case 'country': {
-                $db->sql_query_prepared(
+                installer_exec(
+                    $db,
                     'INSERT IGNORE INTO countries (id, name, flagpic) VALUES (?, ?, ?)',
                     [1, 'Unknown', 'unknown.gif']
                 );
@@ -3813,19 +3915,23 @@ function executeInstallStep(int $index): array
 
             case 'admin': {
                 $now       = time();
+                // Язык администратора = язык, в котором проходит установка
+                $siteLang  = ($_SESSION['lang'] ?? 'en') === 'ru' ? 'russian' : 'english';
                 $loginkey  = generate_loginkey();
                 $pass_hash = password_hash($admin['password'], PASSWORD_DEFAULT);
 
-                $db->sql_query_prepared(
+                installer_exec(
+                    $db,
                     'INSERT INTO users (
                         username, password, loginkey, email, ustatus, enabled,
                         added, lastactive, lastvisit, usergroup, timezone, ignorelist,
-                        buddylist, pmfolders, notifs, announce_read
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        buddylist, pmfolders, notifs, announce_read, language
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                     [
                         $admin['username'], $pass_hash, $loginkey, $admin['email'],
-                        'confirmed', 'yes', $now, $now, $now, 8, '0', '', '',
+                        'confirmed', 'yes', $now, $now, $now, 8, (string)($site['timezone'] ?? '0'), '', '',
                         '0**$%%$1**$%%$2**$%%$3**$%%$4**', '', 'no',
+                        $siteLang,
                     ]
                 );
                 $admin_id = $db->insert_id();
@@ -3845,6 +3951,9 @@ function executeInstallStep(int $index): array
                     'httponly' => true,
                     'samesite' => 'Lax',
                 ]);
+
+                // Как в language.php: сайт берёт язык из этой cookie
+                setcookie('ts_language', $siteLang, time() + 365 * 24 * 3600, '/');
 
                 $_SESSION['install_ctx'] = ['admin_id' => $admin_id, 'loginkey' => $loginkey, 'now' => $now];
 
@@ -3871,11 +3980,14 @@ function executeInstallStep(int $index): array
                 $admin_id = $ctx['admin_id'] ?? 0;
                 $now      = $ctx['now'] ?? time();
 
-                $db->sql_query_prepared(
+                installer_exec(
+                    $db,
                     'INSERT INTO news (userid, added, body, title) VALUES (?, ?, ?, ?)',
-                    [$admin_id, $now, '<p>Welcome to <strong>' . htmlspecialchars($site['name'], ENT_QUOTES, 'UTF-8') . '</strong>! The tracker is now online.</p>', 'Welcome!']
+                    [$admin_id, $now, // Новости выводятся через BBCode-парсер без HTML: теги <p> были видны на главной
+                        'Welcome to [b]' . strtr((string)$site['name'], ['[' => '(', ']' => ')']) . '[/b]! The tracker is now online.', 'Welcome!']
                 );
-                $db->sql_query_prepared(
+                installer_exec(
+                    $db,
                     'INSERT INTO announcements (
                         subject, message, uid, added, updated, startdate, enddate, minclassread, type
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -3930,6 +4042,9 @@ function executeInstallStep(int $index): array
                     '{{SMTP_USER}}'      => $site['smtp_user'],
                     '{{SMTP_PASS}}'      => $site['smtp_pass'],
                     '{{SMTP_PORT}}'      => $site['smtp_port'],
+                    // Хост SMTP указан — сайт сразу отправляет почту через него, иначе через mail()
+                    '{{MAIL_HANDLER}}'   => $site['smtp_host'] !== '' ? 'smtp' : 'mail',
+                    '{{SECURE_SMTP}}'    => (string)$site['smtp_port'] === '465' ? '1' : '2',   // 1 = SSL, 2 = TLS
                     '{{DB_HOST}}'        => $db_cfg['hostname'],
                     '{{DB_USER}}'        => $db_cfg['username'],
                     '{{DB_PASS}}'        => $db_cfg['password'],
@@ -3956,14 +4071,15 @@ function executeInstallStep(int $index): array
                 );
 
                 try {
-                    $db->sql_query_prepared($settings_sql, $settings_params);
+                    installer_exec($db, $settings_sql, $settings_params);
                 } catch (Throwable $e) {
                     return ['status' => 'fail', 'label' => t('Config files'), 'message' => safe_error('Failed to insert default settings', $e, $settings_sql), 'elapsed_ms' => $elapsed()];
                 }
 
                 // Версия схемы — точка отсчёта для upgrade.php (миграции).
                 try {
-                    $db->sql_query_prepared(
+                    installer_exec(
+                        $db,
                         'INSERT INTO settings (name, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)',
                         ['schema_version', INSTALLER_SCHEMA_VERSION]
                     );
@@ -3972,7 +4088,7 @@ function executeInstallStep(int $index): array
                 }
 
                 $settings_out = '';
-                $q = $db->sql_query_prepared('SELECT name, value FROM settings');
+                $q = installer_exec($db, 'SELECT name, value FROM settings');
                 while ($row = $db->fetch_array($q)) {
                     $n = $row['name'];
                     // Имя попадает в генерируемый PHP-код как имя переменной.
@@ -3995,20 +4111,18 @@ function executeInstallStep(int $index): array
 
                 $announce_php  = "<?php #DO NOT EDIT THIS FILE, PLEASE USE THE SETTINGS PANEL!!\n";
                 $announce_php .= "if(!defined('IN_ANNOUNCE')) die('Hacking attempt!');\n";
-                $announce_php .= "\$announce_actions = 'yes';\n\$aggressivecheat = 'yes';\n\$nc = 'no';\n";
-                $announce_php .= "\$announce_wait = '0';\n\$announce_interval = '900';\n\$max_rate = '2097152';\n";
-                $announce_php .= "\$bannedclientdetect = 'no';\n\$allowed_clients = '-UT1610-,-AZ3034-,-UT1750-';\n";
-                $announce_php .= "\$detectbrowsercheats = 'no';\n\$checkconnectable = 'no';\n\$checkip = 'no';\n";
+                $announce_php .= "\$nc = 'no';\n\$announce_wait = '0';\n\$announce_interval = '900';\n";
+                $announce_php .= "\$checkconnectable = 'no';\n\$checkip = 'no';\n";
                 $announce_php .= "\$mysql_host = " . php_str($db_cfg['hostname']) . ";\n";
                 $announce_php .= "\$mysql_user = " . php_str($db_cfg['username']) . ";\n";
                 $announce_php .= "\$mysql_pass = " . php_str($db_cfg['password']) . ";\n";
                 $announce_php .= "\$mysql_db = " . php_str($db_cfg['database']) . ";\n";
                 $announce_php .= "\$BASEURL = " . php_str($site['url']) . ";\n";
-                $announce_php .= "\$SITENAME = " . php_str($site['name']) . ";\n";
                 $announce_php .= "\$privatetrackerpatch = '" . $site['privatepatch'] . "';\n";
-                $announce_php .= "\$gzipcompress = 'no';\n\$charset = 'UTF-8';\n\$aggressivecheckip = 'no';\n";
-                $announce_php .= "\$snatchmod = 'yes';\n\$bonus = 'enable';\n\$kpsseed = '5.0';\n";
+                $announce_php .= "\$gzipcompress = 'no';\n\$snatchmod = 'yes';\n";
+                $announce_php .= "\$max_peers_per_user = '3';\n\$max_leech_per_user = '1';\n";
                 $announce_php .= "\$bdayreward = 'yes';\n\$bdayrewardtype = 'freeleech';\n?>\n";
+				
 
                 if (!is_dir(__DIR__ . '/cache')) { @mkdir(__DIR__ . '/cache', 0755, true); }
 
@@ -4049,7 +4163,7 @@ function executeInstallStep(int $index): array
                     $sql = trim(implode("\n", $lines));
                     if (!preg_match('/^INSERT/i', $sql)) continue;
                     try {
-                        $db->sql_query_prepared(rtrim($sql, ';'));
+                        installer_exec($db, rtrim($sql, ';'));
                     } catch (Throwable $e) {
                         return ['status' => 'fail', 'label' => t('sql/install_data.sql'), 'message' => safe_error('Failed to import sql/install_data.sql', $e, $sql), 'elapsed_ms' => $elapsed()];
                     }
@@ -4068,7 +4182,7 @@ function executeInstallStep(int $index): array
                 foreach (array_filter(array_map('trim', explode("\n", $faq_sql))) as $sql) {
                     if (stripos($sql, 'INSERT') !== 0) continue;
                     try {
-                        $db->sql_query_prepared(rtrim($sql, ';'));
+                        installer_exec($db, rtrim($sql, ';'));
                     } catch (Throwable $e) {
                         return ['status' => 'fail', 'label' => t('sql/faq.sql'), 'message' => safe_error('Failed to import sql/faq.sql', $e, $sql), 'elapsed_ms' => $elapsed()];
                     }
@@ -4086,7 +4200,7 @@ function executeInstallStep(int $index): array
                 foreach (array_filter(array_map('trim', explode("\n", $usergroups_sql))) as $sql) {
                     if (stripos($sql, 'INSERT') !== 0) continue;
                     try {
-                        $db->sql_query_prepared(rtrim($sql, ';'));
+                        installer_exec($db, rtrim($sql, ';'));
                     } catch (Throwable $e) {
                         return ['status' => 'fail', 'label' => t('sql/group.sql'), 'message' => safe_error('Failed to import sql/group.sql', $e, $sql), 'elapsed_ms' => $elapsed()];
                     }
@@ -4114,7 +4228,7 @@ function executeInstallStep(int $index): array
                 $_SESSION['just_installed'] = true;
                 $_SESSION['install_done']   = true; // право на кнопку «Удалить install.php»
                 // Одноразовые ключи доступа больше не нужны.
-                foreach (glob(__DIR__ . '/install-*.key') ?: [] as $kf) { @unlink($kf); }
+                foreach (array_merge(glob(__DIR__ . '/install-*.key') ?: [], glob(__DIR__ . '/install-*.key.txt') ?: []) as $kf) { @unlink($kf); }
                 unset($_SESSION['install_ctx']);
                 // пароли после установки в сессии больше не нужны
                 unset($_SESSION['db']['password'], $_SESSION['admin']['password'], $_SESSION['admin']['confirm'], $_SESSION['site']['smtp_pass']);
@@ -4167,6 +4281,9 @@ function checkRequirements(): array
     $workDirs = [
         'uploads'         => __DIR__ . '/uploads',
         'torrents'        => __DIR__ . '/torrents',
+        'torrents/images' => __DIR__ . '/torrents/images',
+        'torrents/screens' => __DIR__ . '/torrents/screens',
+        'uploads/attachments' => __DIR__ . '/uploads/attachments',
         'uploads/avatars' => __DIR__ . '/uploads/avatars',
         'cache'           => __DIR__ . '/cache',
     ];
@@ -4191,7 +4308,7 @@ function checkRequirements(): array
     $dbBase = file_exists(INC_PATH . '/db_base.php');
 
     $rows = array_merge([
-        [t('PHP Version ≥ 8.0'), version_compare(PHP_VERSION, '8.0.0', '>='), PHP_VERSION],
+        [t('PHP Version ≥ 8.2 (8.4+ recommended)'), version_compare(PHP_VERSION, INSTALLER_MIN_PHP, '>='), PHP_VERSION],
         ['MySQLi',               extension_loaded('mysqli'),   extension_loaded('mysqli') ? $okT : $missT],
         ['GD',                   extension_loaded('gd'),       extension_loaded('gd') ? $okT : $missT],
         ['JSON',                 extension_loaded('json'),     $okT],
@@ -4238,9 +4355,9 @@ function checkRequirements(): array
     $wsNames = ['nginx' => 'nginx', 'apache' => 'Apache', 'litespeed' => 'LiteSpeed', 'iis' => 'IIS', 'devserver' => 'PHP built-in server', 'other' => (string)($_SERVER['SERVER_SOFTWARE'] ?? '?'), 'unknown' => '—'];
     $wsLabel = t('Web server: {name}', ['name' => $wsNames[$ws]]);
     if ($ws === 'nginx') {
-        $rows[] = $warn($wsLabel, false, t('nginx ignores .htaccess files: closing sql/, torrents/, cache/, uploads/ and the log from the web must be configured in nginx itself (examples are shown on the last step).'));
+        $rows[] = $warn($wsLabel, false, t('nginx ignores .htaccess files: closing sql/, cache/, config/, .torrent files, scripts in uploads/ and the log from the web must be configured in nginx itself (examples are shown on the last step).'));
     } elseif ($ws === 'iis') {
-        $rows[] = $warn($wsLabel, false, t('IIS ignores .htaccess files: restrict access to sql/, torrents/, cache/ and uploads/ with request filtering (web.config).'));
+        $rows[] = $warn($wsLabel, false, t('IIS ignores .htaccess files: restrict access to sql/, cache/, config/, .torrent files and scripts in uploads/ with request filtering (web.config).'));
     } elseif ($ws === 'devserver') {
         $rows[] = $warn($wsLabel, false, t('The built-in PHP server is for development only and ignores .htaccess files.'));
     } elseif ($ws === 'apache' || $ws === 'litespeed') {
@@ -4283,7 +4400,7 @@ if ($step === 1) { $_SESSION['req_ok'] = $allOk; }
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Mybb Based Torrent Tracker — <?= t('Installer') ?> v<?= INSTALLER_VERSION ?></title>
+<title>ArtCore Tracker — <?= t('Installer') ?> v<?= INSTALLER_VERSION ?></title>
 <?= cdn_head_tags() ?>
 <style>
     :root {
@@ -4434,7 +4551,7 @@ function __(key, vars) {
         <div class="card-header">
             <div class="d-flex justify-content-between align-items-center">
                 <div>
-                    <h2 class="mb-1"><i class="fas fa-satellite-dish me-2"></i>Mybb Based Torrent Tracker <?= t('Installer') ?></h2>
+                    <h2 class="mb-1"><i class="fas fa-satellite-dish me-2"></i>ArtCore Tracker <?= t('Installer') ?></h2>
                     <p class="mb-0 opacity-75"><?= t('Professional Torrent Tracker Setup') ?></p>
                 </div>
                 <div class="d-flex align-items-center gap-2">
@@ -4826,7 +4943,7 @@ function __(key, vars) {
                     <i class="fas fa-exclamation-triangle me-2"></i>
                     <strong><?= t('Warning:') ?></strong> <?= t('This will create all database tables and config files. Cannot be undone.') ?>
                 </div>
-                <button type="button" id="startInstallBtn" class="btn btn-success w-100 btn-lg"><i class="fas fa-download me-2"></i><?= $resumeAt > 0 ? t('Resume installation') : t('Install Mybb Based Torrent Tracker Now!') ?></button>
+                <button type="button" id="startInstallBtn" class="btn btn-success w-100 btn-lg"><i class="fas fa-download me-2"></i><?= $resumeAt > 0 ? t('Resume installation') : t('Install ArtCore Tracker Now!') ?></button>
             </div>
 
             <div id="installProgressSection" style="display:none">
@@ -4962,6 +5079,10 @@ function __(key, vars) {
                         } catch (e) {
                             result = { status: 'fail', label: plan.labels[i], message: __('The server returned an invalid response — see install_error.log.'), elapsed_ms: 0 };
                         }
+                        // Ответ на шаг потерялся (обрыв сети), но сервер его уже выполнил — идём дальше.
+                        if (result.status !== 'ok' && result.expected === i + 1) {
+                            result = { status: 'ok', label: plan.labels[i], message: __('Done'), elapsed_ms: 0 };
+                        }
                         addLogLine(result);
 
                         if (result.status !== 'ok') {
@@ -5016,7 +5137,7 @@ function __(key, vars) {
             <div class="text-center py-4">
                 <i class="fas fa-check-circle text-success mb-4" style="font-size:5rem;display:block"></i>
                 <h3 class="text-success fw-bold mb-3"><?= t('Installation Complete!') ?></h3>
-                <p class="text-muted mb-4"><?= t('Mybb Based Torrent Tracker has been successfully installed and configured.') ?></p>
+                <p class="text-muted mb-4"><?= t('ArtCore Tracker has been successfully installed and configured.') ?></p>
                 <div class="alert alert-success text-start mb-4">
                     <i class="fas fa-right-to-bracket me-2"></i>
                     <strong><?= t("You're already logged in!") ?></strong> <?= t('An auto-login cookie was set for your new admin account — just hit the button below, no need to fill in the login form.') ?>
@@ -5142,7 +5263,7 @@ function __(key, vars) {
                         <li class="mb-2 text-danger fw-semibold"><i class="fas fa-triangle-exclamation me-1"></i><?= t('PHP files inside uploads/ can be executed from the web! Disable script execution there in the web server config (see below).') ?></li>
                         <?php endif; ?>
                         <?php if ($prTorrents === 'open'): ?>
-                        <li class="mb-2 text-danger fw-semibold"><i class="fas fa-triangle-exclamation me-1"></i><?= t('Files in torrents/ can be downloaded directly, bypassing passkey checks. Block /torrents/ in the web server config (see below).') ?></li>
+                        <li class="mb-2 text-danger fw-semibold"><i class="fas fa-triangle-exclamation me-1"></i><?= t('Files in torrents/ can be downloaded directly, bypassing passkey checks. Block .torrent files there in the web server config (see below), not the whole folder: posters and screenshots are served from it.') ?></li>
                         <?php endif; ?>
                         <?php if ($permWarn): ?>
                         <li class="mb-2 text-danger"><?= t('Set permissions 0640 on: {files} (they contain the database password and encryption key).', ['files' => '<code>' . htmlspecialchars(implode(', ', $permWarn)) . '</code>']) ?></li>
@@ -5160,12 +5281,17 @@ function __(key, vars) {
                                 <summary class="text-muted"><?= t('Server config examples') ?></summary>
 <?php
                                 $snipApache = '# Apache — .htaccess in the site root
-<FilesMatch "^(install_error\.log|install\.lock)$">
+<FilesMatch "^install(_error\.log|\.lock|\.running)$">
     Require all denied
 </FilesMatch>
 
-# Apache — sql/.htaccess (same for cache/ and torrents/)
+# Apache — sql/.htaccess (same for cache/ and config/)
 Require all denied
+
+# Apache — torrents/.htaccess (posters and screenshots stay open)
+<FilesMatch "(?i)\.(torrent|php[0-9]?|phtml|phar)$">
+    Require all denied
+</FilesMatch>
 
 # Apache — uploads/.htaccess (no script execution)
 <FilesMatch "(?i)\.(php[0-9]?|phtml|phar)$">
@@ -5174,8 +5300,10 @@ Require all denied
                                 $snipNginx = '# nginx — inside server { }
 location ^~ /sql/ { deny all; return 404; }
 location ^~ /cache/ { deny all; return 404; }
-location ~ ^/(install_error\.log|install\.lock)$ { deny all; return 404; }
-location ^~ /torrents/ { deny all; return 404; }
+location ^~ /config/ { deny all; return 404; }
+location ~ ^/install(_error\.log|\.lock|\.running)$ { deny all; return 404; }
+# posters and screenshots in /torrents/ stay open
+location ^~ /torrents/ { location ~* \.(torrent|php[0-9]?|phtml|phar)$ { deny all; } }
 location ^~ /uploads/ { location ~* \.(php[0-9]?|phtml|phar)$ { deny all; } }';
                                 $wsNow = installer_webserver();
                                 $snip = ($wsNow === 'nginx') ? $snipNginx : (($wsNow === 'apache' || $wsNow === 'litespeed') ? $snipApache : $snipApache . "\n\n" . $snipNginx);
@@ -5256,7 +5384,7 @@ location ^~ /uploads/ { location ~* \.(php[0-9]?|phtml|phar)$ { deny all; } }';
     </div>
     <div class="text-center mt-3">
         <small class="text-muted">
-            <i class="fas fa-code me-1"></i> Mybb Based Torrent Tracker <?= t('Installer') ?> v<?= INSTALLER_VERSION ?> |
+            <i class="fas fa-code me-1"></i> ArtCore Tracker <?= t('Installer') ?> v<?= INSTALLER_VERSION ?> |
             <a href="install.php?step=1" class="text-muted text-decoration-none"><?= t('Start Over') ?></a>
         </small>
     </div>
