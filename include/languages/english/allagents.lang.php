@@ -63,5 +63,24 @@ $language['allagents'] = array (
 	'js_blockall_title'   => 'Block every client?',
 	'js_blockall_text'    => 'No client will be on the allowed list after saving.',
 	'js_blockall_confirm' => 'Save anyway',
+
+	// ── v1.0: client rules ──
+	'sec_subtitle2'       => 'Which BitTorrent clients the tracker accepts. A new version of an allowed client is let in by itself; set a minimum version to stop old ones.',
+	'lbl_mode'            => 'Mode',
+	'mode_off'            => 'Off',
+	'mode_off_hint'       => 'Every client is let in.',
+	'mode_blacklist'      => 'Blacklist',
+	'mode_blacklist_hint' => 'Every client is let in, except the banned ones and versions below the minimum.',
+	'mode_whitelist'      => 'Whitelist',
+	'mode_whitelist_hint' => 'Only allowed clients are let in. A client that is not on the list is refused.',
+	'col_versions'        => 'Versions now',
+	'col_min'             => 'Minimum version',
+	'ph_min'              => 'any',
+	'tip_ver_peers'       => '{1} peers',
+	'lbl_add'             => 'Add a client that is not on the list',
+	'ph_code'             => 'code, e.g. XL',
+	'flash_firstrun'      => 'The old prefix list was turned into rules. Check them and save: until then the tracker keeps working as before.',
+	'flash_cacheerror'    => 'Saved in the database, but cache/client_rules.php could not be written: the tracker keeps the old rules. Check that the cache folder is writable.',
+	'flash_badcode'       => 'A client code is one or two letters, as in the peer ID: qB for -qB4650-.',
 );
 ?>

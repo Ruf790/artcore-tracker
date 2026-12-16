@@ -765,6 +765,28 @@ $language['managesettings'] = array
 'hint_chat_bot_register'       => "Welcome message for each new user, with who invited them.",
 'lbl_chat_bot_freeleech'       => "Global freeleech",
 'hint_chat_bot_freeleech'      => "When global freeleech / silver / 2x upload starts or ends (Settings → Freeleech or Staff Panel → Freeleech).",
+
+
+
+
+
+
+'sec_clients_per_user'      => 'Clients per user',
+'sec_clients_per_user_hint' => 'How many torrent clients of one member may work on the same torrent.',
+'lbl_max_peers_per_user'    => 'Clients per torrent (total)',
+'hint_max_peers_per_user'   => 'Seeding and downloading together. Default 3.',
+'lbl_max_leech_per_user'    => 'Downloading clients per torrent',
+'hint_max_leech_per_user'   => 'How many of them may download at the same time. Default 1.',
+
+
+'lbl_client_rules'      => 'Client rules',
+'client_mode_off'       => 'Off — all clients allowed',
+'client_mode_blacklist' => 'Blacklist',
+'client_mode_whitelist' => 'Whitelist',
+'tip_client_rules'      => 'Rules with a ban or a minimum version: {1}. Turned on and off on the Allowed clients page; it also rejects clients without a User-Agent.',
+'btn_client_rules'      => 'Configure',
+
+
 	
 	
 	
