@@ -14,7 +14,7 @@
 .error-icon4 {
   font-size: 2.5rem;
   color: #0d6efd; /* синий Bootstrap */
-  animation: float 3s ease-in-out infinite;
+  animation: pm-float 3s ease-in-out infinite;
 }
 
 .error-card4 {
@@ -23,7 +23,7 @@
   overflow: hidden;
   box-shadow: 0 10px 30px rgba(13, 110, 253, 0.2);
   background-color: #fff;
-  animation: pulse 2s infinite;
+  animation: pm-pulse 2s infinite;
 }
 
 /* Заменяем alert-danger на светло-синий */
@@ -45,14 +45,18 @@
 
 
 
-/* Анимация плавного подпрыгивания и пульса */
-@keyframes float {
+/* Пульс карточки и покачивание иконки. Имена с префиксом pm-: анимации с одинаковым именем
+   из разных файлов перебивают друг друга (так pulse из details.css ломал карточку) */
+@keyframes pm-float {
   0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-10px); }
+  50% { transform: translateY(-4px); }
 }
 
-@keyframes pulse {
-  0% { transform: scale(1); }
+@keyframes pm-pulse {
+  0%, 100% { transform: scale(1); }
   50% { transform: scale(1.02); }
-  100% { transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .error-card4, .error-icon4 { animation: none; }
 }

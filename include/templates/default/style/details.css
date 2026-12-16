@@ -626,12 +626,12 @@
 }
 @keyframes spin-slow { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 @keyframes shrinkWidth { from { width: 100%; } to { width: 0%; } }
-@keyframes pulse {
+@keyframes dt-pulse {
     0%   { transform: scale(1); opacity: .5; }
     50%  { transform: scale(1.5); opacity: 0; }
     100% { transform: scale(1); opacity: 0; }
 }
-@keyframes float {
+@keyframes dt-float {
     0%, 100% { transform: translateY(0); }
     50%      { transform: translateY(-20px); }
 }
@@ -652,22 +652,22 @@
 #magnetModal .particles { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 #magnetModal .particle {
     position: absolute; width: 4px; height: 4px; border-radius: 50%;
-    opacity: .2; animation: float 4s ease-in-out infinite;
+    opacity: .2; animation: dt-float 4s ease-in-out infinite;
 }
 #magnetModal .icon-circle {
     width: 100px; height: 100px; border-radius: 50%;
     display: flex; align-items: center; justify-content: center;
-    animation: float 3s ease-in-out infinite;
+    animation: dt-float 3s ease-in-out infinite;
 }
 #magnetModal .glow-effect {
     position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
     width: 120px; height: 120px; border-radius: 50%;
-    animation: pulse 3s infinite;
+    animation: dt-pulse 3s infinite;
 }
 #magnetModal .pulse-ring {
     position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
     width: 120px; height: 120px; border: 2px solid; border-radius: 50%;
-    animation: pulse 2s infinite;
+    animation: dt-pulse 2s infinite;
 }
 #magnetModal .fa-spin-slow { animation: spin-slow 3s linear infinite; }
 #magnetModal .fade-in-up { animation: fadeInUp .5s ease; }
