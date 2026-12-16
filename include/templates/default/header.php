@@ -6,6 +6,32 @@ if (!defined('IN_TRACKER')) {
 }
 
 /* ------------------------------------------------------------------ *
+ *  Security headers for every page that uses this header
+ *  (sent before any HTML; skipped if something was already printed)
+ * ------------------------------------------------------------------ */
+if (!headers_sent()) {
+    // Clickjacking: pages may be framed only by the tracker itself
+    header('X-Frame-Options: SAMEORIGIN');
+    // The browser must not guess file types (an uploaded "image" can't run as HTML/JS)
+    header('X-Content-Type-Options: nosniff');
+    // Full URLs (with passkey, search terms, ids) are not sent to other sites, only the domain
+    header('Referrer-Policy: strict-origin-when-cross-origin');
+    // The tracker needs no camera, microphone, location or payment APIs
+    header('Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+    // CSP without script rules (inline <script> blocks keep working):
+    //  frame-ancestors - same as X-Frame-Options, for modern browsers
+    //  base-uri        - an injected <base href> can't redirect relative links and scripts
+    //  object-src      - no Flash/<object>/<embed> plugins
+    header("Content-Security-Policy: frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
+    // HTTPS only: remember for 180 days that the site works over HTTPS (behind nginx the scheme comes in X-Forwarded-Proto)
+    $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+    if ($isHttps) {
+        header('Strict-Transport-Security: max-age=15552000');
+    }
+}
+
+/* ------------------------------------------------------------------ *
  *  Helpers (defined once, used everywhere below)
  * ------------------------------------------------------------------ */
 $e  = static fn($v): string => htmlspecialchars((string)$v, ENT_QUOTES | ENT_HTML5, 'UTF-8');
@@ -199,6 +225,11 @@ $renderMenu = static function (array $m, string $profileHref) use ($iconColors):
             transform: translateX(-50%);
             padding: 0 15px;
         }
+        /* Прячется при прокрутке вниз, выезжает при прокрутке вверх (скрипт ниже) */
+        .header-fixed { transition: transform .25s ease; will-change: transform; }
+        html.hdr-hidden .header-fixed { transform: translate(-50%, -110%); }
+        /* Переход по якорю (#pid…) останавливается ниже шапки, а не под ней */
+        html { scroll-padding-top: calc(var(--hdr-h, 0px) + .75rem); }
         .nav-link.dropdown-toggle::after { display: none; }
 
         /* Russian labels are longer: tighter menu items on desktop so the language
@@ -303,6 +334,36 @@ $renderMenu = static function (array $m, string $profileHref) use ($iconColors):
             window.addEventListener('scroll', function () {
                 if (!ticking) { ticking = true; requestAnimationFrame(update); }
             }, {passive: true});
+        })();
+
+        // Шапка: прячем при прокрутке вниз, показываем при прокрутке вверх.
+        // Состояние — класс hdr-hidden на <html>: его же читает липкая полоска на details.php.
+        (function () {
+            var root = document.documentElement, lastY = 0, ticking = false, hdr = null;
+            function headerBusy() {
+                // Открыто меню/поиск/свёрнутая навигация на телефоне — не прячем
+                return !!(hdr && hdr.querySelector('.dropdown-menu.show, .navbar-collapse.show, .navbar-collapse.collapsing'));
+            }
+            function update() {
+                ticking = false;
+                hdr = hdr || document.querySelector('header.header-fixed');
+                var y = window.scrollY || root.scrollTop;
+                var h = hdr ? hdr.offsetHeight : 0;
+                root.style.setProperty('--hdr-h', h + 'px');
+                if (y <= h || headerBusy()) {
+                    root.classList.remove('hdr-hidden');
+                } else if (y > lastY + 6) {
+                    root.classList.add('hdr-hidden');
+                } else if (y < lastY - 6) {
+                    root.classList.remove('hdr-hidden');
+                }
+                if (Math.abs(y - lastY) > 6) lastY = y;
+            }
+            window.addEventListener('scroll', function () {
+                if (!ticking) { ticking = true; requestAnimationFrame(update); }
+            }, {passive: true});
+            window.addEventListener('resize', update);
+            document.addEventListener('DOMContentLoaded', update);
         })();
 
         document.addEventListener('DOMContentLoaded', function () {

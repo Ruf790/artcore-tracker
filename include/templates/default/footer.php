@@ -9,47 +9,14 @@ global $cache;
 
 
 
-$QueryForm = '';
+$QueryForm   = '';
+$debug_block = '';
 
-// Memory usage with null coalescing
-$memory_usage = get_memory_usage();
-$memory_display = $memory_usage 
-    ? sprintf($lang->global['debug_memory_usage'] ?? 'Memory: %s', mksize($memory_usage))
-    : '';
+// Панель отладки: только для тех, кому доступны настройки
+$show_debug = (int)($usergroups['cansettingspanel'] ?? 0) === 1 && !defined('SKIP_SHOW_QUERIES');
 
-// Performance calculations
+// Page generation time
 $totaltime = format_time_duration($maintimer->stop());
-$phptime = $maintimer->totaltime - $db->query_time;
-$query_time = $db->query_time;
-
-// Time distribution percentages
-if($maintimer->totaltime > 0) {
-    $percentphp = number_format(($phptime / $maintimer->totaltime) * 100, 2);
-    $percentsql = number_format(($query_time / $maintimer->totaltime) * 100, 2);
-} else {
-    $percentphp = 0;
-    $percentsql = 0;
-}
-
-// Server information
-$serverload = get_server_load();
-$database_server = ($db->short_title == 'MySQLi') ? 'MySQL' : $db->short_title;
-
-// Formatted display strings
-$generated_in = sprintf($lang->global['debug_generated_in'] ?? 'Generated in %s', $totaltime);
-$debug_weight = sprintf(
-    $lang->global['debug_weight'] ?? '(%s%% PHP / %s%% %s)',
-    $percentphp, 
-    $percentsql, 
-    $database_server
-);
-
-// Query counting with modern null-safe operations
-$queries_count = $db->query_count 
-    ?? ((isset($GLOBALS['queries']) && is_array($GLOBALS['queries'])) ? count($GLOBALS['queries']) : 0);
-
-$sql_queries = sprintf($lang->global['debug_sql_queries'] ?? 'SQL Queries: %s', $queries_count);
-$server_load = sprintf($lang->global['debug_server_load'] ?? 'Server Load: %s', $serverload);
 
 // Total time calculation
 if (isset($GLOBALS['ts_start_time'])) {
@@ -58,7 +25,7 @@ if (isset($GLOBALS['ts_start_time'])) {
 
 
 // SQL Analysis Form (Admin only)
-if (($usergroups['cansettingspanel'] ?? 0) == 1) {
+if ($show_debug) {
     // CSRF protection
     $csrfField = '';
     if (isset($mybb->post_code) && !empty($mybb->post_code)) {
@@ -117,47 +84,73 @@ if (($usergroups['cansettingspanel'] ?? 0) == 1) {
 <form method="post" action="' . $BASEURL . '/admin/query_explain.php" name="ts_queries" id="ts_queries">
   ' . $totalTimeInput . '
   ' . $csrfField . '
-  <input type="hidden" name="deep" id="deep_input" value="0">
   ' . $queriesInputs . '
   ' . $cacheCallsInputs . '
 </form>';
 }
 
-// JavaScript for form handling
-echo '
-<script>
-(function(){
-  window.submitExplain = function(mode){
-    var f = document.forms.ts_queries || document.getElementById("ts_queries");
-    if(!f) return false;
-    var d = f.querySelector("#deep_input");
-    if(!d){
-      d = document.createElement("input");
-      d.type = "hidden";
-      d.name = "deep";
-      d.id = "deep_input";
-      f.appendChild(d);
-    }
-    d.value = mode ? "1" : "0";
-    f.submit();
-    return false;
-  };
-})();
-</script>';
+// Debug panel (Admin only)
+if ($show_debug) {
+    $h = static fn(mixed $v): string => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
 
-// Main content output
-$debug_block = '';
-if (($usergroups['cansettingspanel'] ?? 0) == 1 && !defined('SKIP_SHOW_QUERIES')) {
+    // Time distribution percentages
+    $total_sec  = (float)$maintimer->totaltime;
+    $query_time = (float)$db->query_time;
+    $percentsql = $total_sec > 0 ? min(100.0, max(0.0, $query_time / $total_sec * 100)) : 0.0;
+    $percentphp = $total_sec > 0 ? 100.0 - $percentsql : 0.0;
+
+    // Server information
+    $database_server = ($db->short_title == 'MySQLi') ? 'MySQL' : $db->short_title;
+    $memory_usage    = get_memory_usage();
+    $serverload      = get_server_load();
+
+    $queries_count = $db->query_count
+        ?? ((isset($GLOBALS['queries']) && is_array($GLOBALS['queries'])) ? count($GLOBALS['queries']) : 0);
+
+    // Языковые строки те же; значение внутри строки выделяется <b>
+    $generated_in = sprintf($lang->global['debug_generated_in'] ?? 'Generated in %s', '<b>' . $h($totaltime) . '</b>');
+
+    $chip = static fn(string $icon, string $text, mixed $value): string =>
+        '<span class="ft-chip"><i class="fa-solid ' . $icon . '" aria-hidden="true"></i><span>'
+        . sprintf($text, '<b>' . $h($value) . '</b>') . '</span></span>';
+
+    $chips = $chip('fa-database', $lang->global['debug_sql_queries'] ?? 'SQL Queries: %s', $queries_count);
+
+    // На Windows get_server_load() всегда возвращает 'unknown' - пустую плашку не показываем
+    if ($serverload !== '' && $serverload !== 'unknown') {
+        $chips .= $chip('fa-server', $lang->global['debug_server_load'] ?? 'Server Load: %s', $serverload);
+    }
+    if ($memory_usage) {
+        $chips .= $chip('fa-memory', $lang->global['debug_memory_usage'] ?? 'Memory Usage: %s', mksize($memory_usage));
+    }
+
+    // ?v=<mtime>: браузер перечитает CSS сразу после изменения файла
+    $css_ver = (int)@filemtime(INC_PATH . '/templates/default/style/footer.css');
+
+    // Кнопки отправляют форму #ts_queries через атрибут form, JavaScript не нужен
     $debug_block = '
-    <div class="container-md">
-        <div id="debug" class="card shadow-sm p-3 mt-4">
-            <div class="row">
-                <div class="col align-self-center">' . $generated_in . ' ' . $debug_weight . ' - ' . $sql_queries . ' / ' . $server_load . ' / ' . $memory_display . '</div>
-                <div class="col-auto align-self-center text-end">
-                    <a href="#" onclick="return submitExplain(0);" class="btn btn-sm btn-secondary">' . ($lang->global['debug_advanced_details'] ?? 'Advanced Details') . '</a>
-                    <a href="#" onclick="return submitExplain(1);" class="btn btn-sm btn-outline-primary ms-2">Deep (ANALYZE)</a>
+    <link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/footer.css?v=' . $css_ver . '">
+    <div class="container-md ft-panel">
+        <div id="debug" class="ft-card">
+            <div class="ft-main">
+                <span class="ft-ico"><i class="fa-solid fa-gauge-high" aria-hidden="true"></i></span>
+                <div class="ft-time">
+                    <div class="ft-time__title">' . $generated_in . '</div>
+                    <div class="ft-bar" aria-hidden="true">
+                        <span class="is-php" style="width:' . number_format($percentphp, 2, '.', '') . '%"></span>
+                        <span class="is-sql" style="width:' . number_format($percentsql, 2, '.', '') . '%"></span>
+                    </div>
+                    <div class="ft-legend">
+                        <span class="is-php">PHP ' . number_format($percentphp, 2) . '%</span>
+                        <span class="is-sql">' . $h($database_server) . ' ' . number_format($percentsql, 2) . '%</span>
+                    </div>
                 </div>
             </div>
+            <div class="ft-actions">
+                <button type="submit" form="ts_queries" name="deep" value="0" class="ft-btn"><i class="fa-solid fa-list-ul" aria-hidden="true"></i>' . $h($lang->global['debug_advanced_details'] ?? 'Advanced Details') . '</button>
+                <button type="submit" form="ts_queries" name="deep" value="1" class="ft-btn ft-btn--ghost"><i class="fa-solid fa-microscope" aria-hidden="true"></i>Deep (ANALYZE)</button>
+            </div>
+            <div class="ft-chips">' . $chips . '</div>
         </div>
     </div>';
 }
