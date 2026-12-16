@@ -108,6 +108,7 @@
     cursor: pointer;
     transition: background-color .15s, border-color .15s;
 }
+.ma-page a.ma-filter { text-decoration: none; }
 .ma-page .ma-filter:hover { border-color: var(--bs-primary-border-subtle); }
 .ma-page .ma-filter.active {
     background: var(--bs-primary-bg-subtle);
