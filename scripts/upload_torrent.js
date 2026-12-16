@@ -1070,6 +1070,40 @@ document.getElementById("torrent-upload-form").addEventListener("submit", async 
         return;
     }
 
+    const form = document.getElementById("torrent-upload-form");
+    const formData = new FormData(form);
+
+    // Chosen files (torrent, NFO, posters, screenshots) against this server's php.ini limits,
+    // printed by upload.php. Checked before sending: otherwise the browser uploads hundreds
+    // of MB only to get an error back (or PHP silently drops the files over max_file_uploads).
+    {
+        const files = [];
+        for (const [, value] of formData.entries()) {
+            if (value instanceof File && value.size > 0) files.push(value);
+        }
+        const totalBytes = files.reduce((s, f) => s + f.size, 0);
+        const bigFile    = (typeof maxFileBytes === 'number' && maxFileBytes > 0)
+            ? files.find(f => f.size > maxFileBytes) : null;
+        let msg = '';
+        if (typeof maxFileCount === 'number' && maxFileCount > 0 && files.length > maxFileCount) {
+            msg = ut('too_many_files',
+                'Too many files: {1}, the server accepts up to {2} files at once. Remove some screenshots.',
+                files.length, maxFileCount);
+        } else if (bigFile) {
+            msg = ut('file_too_large',
+                'The file "{1}" is too large: {2}, the server accepts up to {3} per file.',
+                bigFile.name, formatFileSize(bigFile.size), formatFileSize(maxFileBytes));
+        } else if (typeof maxRequestBytes === 'number' && maxRequestBytes > 0 && totalBytes > maxRequestBytes) {
+            msg = ut('too_large',
+                'The files are too large: {1} in total, the server accepts up to {2} at once. Remove some screenshots or make them smaller.',
+                formatFileSize(totalBytes), formatFileSize(maxRequestBytes));
+        }
+        if (msg) {
+            showErrorModal(msg);
+            return;
+        }
+    }
+
     // При редактировании — не показываем модалку загрузки
     const isEditMode = document.querySelector('input[name="EditTorrent"]') !== null;
     if (!isEditMode && !uploadModalEl.classList.contains('show')) {
@@ -1077,12 +1111,18 @@ document.getElementById("torrent-upload-form").addEventListener("submit", async 
         startUploadTimer();
     }
 
-    const form = document.getElementById("torrent-upload-form");
-    const formData = new FormData(form);
-
     try {
         const response = await fetch("upload.php", { method: "POST", body: formData });
         const rawText = await response.text();
+
+        // 413 from nginx comes as its own HTML page, not as JSON from upload.php
+        if (response.status === 413 && !rawText.trim().startsWith('{')) {
+            stopUploadTimer();
+            uploadModal.hide();
+            showErrorModal(ut('too_large_413',
+                'The upload is too large for the server (HTTP 413). Remove some screenshots or make them smaller.'));
+            return;
+        }
         let data;
         try {
             data = JSON.parse(rawText);

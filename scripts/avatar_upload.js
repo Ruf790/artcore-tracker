@@ -84,7 +84,8 @@ function initModernAvatarUpload(container) {
     const formData = new FormData();
     formData.append('avatar', file);
     formData.append('id', id);
-    formData.append('my_post_key', document.querySelector('input[name="my_post_key"]')?.value || '');
+    // Токен: из поля формы на странице, иначе глобальный my_post_key из хедера (сервер теперь проверяет CSRF)
+    formData.append('my_post_key', document.querySelector('input[name="my_post_key"]')?.value || window.my_post_key || '');
 
     xhr.open('POST', UPLOAD_URL, true);
     xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');

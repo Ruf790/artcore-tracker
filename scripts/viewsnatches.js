@@ -105,14 +105,22 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // ── Детали пользователя ───────────────────────────────
+    const detailsBox     = document.getElementById('userDetailsContent');
+    const detailsLoading = detailsBox ? detailsBox.textContent : '';
+    let   detailsRequest = 0;
+
     function showUserDetails(userId) {
-        fetch(`${BASEURL}/ajax/user_snatch_details.php?userid=${userId}&torrentid=${TORRENT_ID}`)
+        const request = ++detailsRequest;   // a late answer must not replace a newer one
+        detailsBox.textContent = detailsLoading;
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('userDetailsModal')).show();
+
+        fetch(`${SCRIPT_NAME}?id=${TORRENT_ID}&details=${userId}`, { credentials: 'same-origin' })
             .then(r => r.json())
-            .then(data => {
-                document.getElementById('userDetailsContent').innerHTML = data.html;
-                new bootstrap.Modal(document.getElementById('userDetailsModal')).show();
-            })
-            .catch(err => console.error('Error:', err));
+            .then(data => { if (request === detailsRequest) detailsBox.innerHTML = data.html; })
+            .catch(err => {
+                console.error('Error:', err);
+                if (request === detailsRequest) detailsBox.textContent = t('details_error', 'Could not load the details. Please reload the page and try again.');
+            });
     }
 
     // ── Массовое сообщение ────────────────────────────────
