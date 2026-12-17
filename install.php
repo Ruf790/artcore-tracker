@@ -3391,6 +3391,7 @@ CREATE TABLE IF NOT EXISTS `posts` (
   `visible` tinyint(1) NOT NULL DEFAULT '1',
   PRIMARY KEY (`pid`),
   KEY `tid` (`tid`,`uid`),
+  KEY `tid_dateline_pid` (`tid`,`dateline`,`pid`),
   KEY `uid` (`uid`),
   KEY `dateline` (`dateline`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
