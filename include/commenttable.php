@@ -41,7 +41,7 @@ function commenttable_assets(): string
 
     $b = htmlspecialchars((string)$BASEURL, ENT_QUOTES);
     return '<link rel="stylesheet" href="' . $b . '/include/templates/default/style/comment_attachments.css">'
-         . '<link rel="stylesheet" href="' . $b . '/include/templates/default/style/postbit.css?ver=302">'
+         . '<link rel="stylesheet" href="' . $b . '/include/templates/default/style/postbit.css?ver=303">'
          . '<link rel="stylesheet" href="' . $b . '/include/templates/default/style/comments.css?ver=3">'
          . '<script src="' . $b . '/scripts/edit_delete_comment.js?ver=5"></script>'
          . '<script src="' . $b . '/scripts/commenttable.js?ver=2"></script>';
@@ -104,7 +104,7 @@ function commenttable(array $rows, string $type = '', string $edit = '', bool $l
 
     $moderator    = is_mod($usergroups);
     $torrent_name = isset($Torrent['name']) ? htmlspecialchars_uni($Torrent['name']) : '';
-    $timecut      = TIMENOW - (int)$wolcutoffmins;
+    $timecut      = TIMENOW - max(1, (int)($wolcutoffmins ?? 15)) * 60; // настройка в минутах
 
     $showcommentstable = commenttable_assets() . generateHeaderSection($torrent_name, $moderator);
 

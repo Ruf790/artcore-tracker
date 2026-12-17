@@ -22,7 +22,7 @@ function postbit_css_link(): string
     }
     $done = true;
 
-    return '<link rel="stylesheet" href="' . htmlspecialchars((string)$BASEURL) . '/include/templates/default/style/postbit.css?ver=301">';
+    return '<link rel="stylesheet" href="' . htmlspecialchars((string)$BASEURL) . '/include/templates/default/style/postbit.css?ver=303">';
 }
 
 /** PM sent by the system (fromid = 0), not by a user */
@@ -406,7 +406,7 @@ if (empty($post['pid'])) $post['pid'] = 0;
         $post['threadnum'] = ts_nf($post['threadnum']);
 
         $moderator = is_mod($usergroups);
-        $timecut   = TIMENOW - $wolcutoffmins;
+        $timecut   = TIMENOW - max(1, (int)($wolcutoffmins ?? 15)) * 60; // настройка в минутах
 
         if ($post['lastactive'] > $timecut && ($post['invisible'] != 1 || $usergroups['canviewwolinvis'] == 1) && $post['lastvisit'] != $post['lastactive']) {
             $post['onlinestatus'] = '<a href="online.php" class="pb-dot pb-dot--on" title="' . $lang->global['postbit_status_online'] . '"></a>';
@@ -599,19 +599,26 @@ if (empty($post['pid'])) $post['pid'] = 0;
         }
     }
 
-    /* ── Highlight search terms ──────────────────────────────────── */
-    if (!empty($mybb->input['highlight'])) {
-        $parser_options['highlight'] = $mybb->input['highlight'];
-        $post['subject'] = $parser->highlight_message($post['subject'], $parser_options['highlight']);
-    }
-
     /* ── Parse message ───────────────────────────────────────────── */
     $parser_options = ['allow_html'=>0,'allow_mycode'=>1,'allow_smilies'=>1,
                        'allow_imgcode'=>1,'allow_videocode'=>1,'filter_badwords'=>1];
-    // Если build_postbit_modals() уже распарсила это же сообщение с теми же
-    // parser_options (для модалки удаления) — переиспользуем результат вместо
-    // повторного прохода парсера (двойной SQL-запрос на [torrent=ID] и т.п.)
-    $post['message'] = $postbit_parsed_message ?? $parser->parse_message($post['message'], $parser_options);
+
+    // Слова из поиска: ?highlight=слово или ?highlight[]=слово
+    $highlight = $mybb->input['highlight'] ?? '';
+    if (is_array($highlight)) {
+        $highlight = implode(' ', array_filter($highlight, 'is_string'));
+    }
+    $highlight = trim((string)$highlight);
+
+    if ($highlight !== '') {
+        // Готовый текст из модалки удаления не подходит: он без подсветки
+        $parser_options['highlight'] = $highlight;
+        $post['message'] = $parser->parse_message($post['message'], $parser_options);
+    } else {
+        // Если build_postbit_modals() уже распарсила это же сообщение — переиспользуем
+        // результат вместо повторного прохода парсера
+        $post['message'] = $postbit_parsed_message ?? $parser->parse_message($post['message'], $parser_options);
+    }
 
     $post['attachments'] = '';
     if ($enableattachments != 0) get_post_attachments($id, $post);
