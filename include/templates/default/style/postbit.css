@@ -256,3 +256,10 @@ a:target + .pb-post .pb-card { border-color: var(--bs-primary); box-shadow: 0 0 
   .pb-body { padding: .75rem; }
   .pb-foot { padding: .35rem .45rem; }
 }
+
+/* Слова из поиска (?highlight=...) */
+.pb-post .highlight {
+    background: var(--bs-warning-bg-subtle);
+    color: var(--bs-warning-text-emphasis);
+    border-radius: 3px;
+}
