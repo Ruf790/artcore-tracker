@@ -153,7 +153,7 @@ if ($mybb->input['action'] === "newpost") {
         $highlight = '';
         if ($mybb->get_input('highlight')) {
             $separator = $mybb->seo_support ? "?" : "&";
-            $highlight = $separator . "highlight=" . $mybb->get_input('highlight');
+            $highlight = $separator . "highlight=" . urlencode((string)$mybb->get_input('highlight'));
         }
         header("Location: " . htmlspecialchars_decode(get_post_link($newpost['pid'], $tid)) . $highlight . "#pid{$newpost['pid']}");
         exit;
@@ -185,7 +185,7 @@ if ($mybb->input['action'] === "nextnewest" || $mybb->input['action'] === "nexto
 
     $query = $db->sql_query_prepared(
         "SELECT tid,
-                (SELECT p.pid FROM posts p WHERE p.tid = threads.tid
+                (SELECT p.pid FROM posts p WHERE p.tid = threads.tid {$visibleonly_p}
                  ORDER BY p.dateline DESC, p.pid DESC LIMIT 1) AS lastpid
          FROM threads
          WHERE fid = ? AND lastpost {$cmp} ? {$visibleonly} AND closed NOT LIKE 'moved|%'
@@ -196,7 +196,12 @@ if ($mybb->input['action'] === "nextnewest" || $mybb->input['action'] === "nexto
     if (!$nextthread) {
         stderr($lang->showthread[$newest ? 'error_nonextnewest' : 'error_nonextoldest']);
     }
-    $pid = $nextthread['lastpid'];
+    $pid = (int)$nextthread['lastpid'];
+    if ($pid === 0) {
+        // В теме нет ни одного видимого поста — открываем саму тему
+        header("Location: " . htmlspecialchars_decode(get_thread_link($nextthread['tid'])));
+        exit;
+    }
     header("Location: " . htmlspecialchars_decode(get_post_link($pid, $nextthread['tid'])) . "#pid{$pid}");
     exit;
 }
@@ -258,6 +263,7 @@ if ($thread['firstpost'] == 0 || $thread['dateline'] == 0) {
 // ─── Poll ─────────────────────────────────────────────────────────────────────
 
 $pollbox = "";
+$poll    = null;
 
 if ($thread['poll']) {
     $query = $db->sql_query_prepared(
@@ -265,7 +271,13 @@ if ($thread['poll']) {
         [(int)$thread['poll']]
     );
     $poll  = $db->fetch_array($query);
+    if (!$poll) {
+        // Запись опроса пропала из БД — показываем тему без опроса
+        $thread['poll'] = 0;
+    }
+}
 
+if ($poll) {
     $poll['timeout'] = $poll['timeout'] * 86400;
     $expiretime      = $poll['dateline'] + $poll['timeout'];
     $now             = TIMENOW;
@@ -641,8 +653,9 @@ $canQuickReply = $forumpermissions['canpostreplys'] != 0
     && ($thread['uid'] == $CURUSER['id'] || empty($forumpermissions['canonlyreplyownthreads']));
 
 if ($canQuickReply) {
-    // На последней странице последний pid уже есть в $pid_list
-    if ($page === $pages) {
+    // Фильтра по visible здесь быть не должно: newreply.php сверяет lastpid с последним
+    // постом темы без учёта видимости. Из $pid_list берём, только если скрытых постов нет.
+    if ($page === $pages && (int)$thread['unapprovedposts'] === 0) {
         $last_pid = max($pid_list);
     } else {
         $query    = $db->sql_query_prepared("SELECT pid FROM posts WHERE tid = ? ORDER BY pid DESC LIMIT 1", [$tid]);
@@ -750,7 +763,7 @@ if ($cur_uid) {
 // ─── Users browsing ───────────────────────────────────────────────────────────
 $usersbrowsing = '';
 if ($browsingthisthread != 0) {
-    $timecut     = TIMENOW - $wolcutoffmins;
+    $timecut     = TIMENOW - max(1, (int)($wolcutoffmins ?? 15)) * 60; // настройка в минутах
     $guestcount  = 0;
     $membercount = 0;
     $inviscount  = 0;

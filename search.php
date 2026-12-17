@@ -581,7 +581,7 @@ if ($mybb->input['action'] === 'results') {
         echo sr_head(
             'fa-magnifying-glass', 'st-soft-primary',
             sr_e('sec_thread_results'),
-            sr_fmt((int)$threadcount === 1 ? 'lbl_found_thread_one' : 'lbl_found_threads', ts_nf($threadcount))
+            ags_fmt((string)$lang->search[(int)$threadcount === 1 ? 'lbl_found_thread_one' : 'lbl_found_threads'], ts_nf($threadcount))
         );
 
         echo '<div class="st-card sr-list">' . sr_sort_bar([
@@ -762,7 +762,7 @@ if ($mybb->input['action'] === 'results') {
         echo sr_head(
             'fa-comment-dots', 'st-soft-success',
             sr_e('sec_post_results'),
-            sr_fmt($postcount === 1 ? 'lbl_found_post_one' : 'lbl_found_posts', ts_nf($postcount))
+            ags_fmt((string)$lang->search[$postcount === 1 ? 'lbl_found_post_one' : 'lbl_found_posts'], ts_nf($postcount))
         );
 
         echo '<div class="st-card sr-list">' . sr_sort_bar([
