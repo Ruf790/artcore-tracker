@@ -2573,7 +2573,7 @@ CREATE TABLE IF NOT EXISTS `cheat_attempts` (
   `severity` enum('low','medium','high') NOT NULL DEFAULT 'medium',
   PRIMARY KEY (`id`),
   KEY `uid_torrent_added` (`uid`,`torrentid`,`added`)
-) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `claims` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
@@ -2942,7 +2942,7 @@ CREATE TABLE IF NOT EXISTS `peers` (
   KEY `passkey` (`passkey`),
   KEY `torrent` (`torrent`),
   KEY `peer_id` (`peer_id`,`seeder`)
-) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `privatemessages` (
   `pmid` int unsigned NOT NULL AUTO_INCREMENT,
@@ -3133,7 +3133,7 @@ CREATE TABLE IF NOT EXISTS `snatched` (
   KEY `userid` (`userid`),
   KEY `finished` (`finished`),
   KEY `idx_user_torrent` (`userid`,`torrentid`)
-) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 
 CREATE TABLE IF NOT EXISTS `staffmessages` (
@@ -3251,7 +3251,7 @@ CREATE TABLE IF NOT EXISTS `torrents` (
   KEY `owner` (`owner`),
   KEY `visible` (`visible`,`banned`),
   FULLTEXT KEY `name` (`name`)
-) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `torrents_mediainfo` (
   `torrent_id` int unsigned NOT NULL,
@@ -3512,7 +3512,7 @@ CREATE TABLE IF NOT EXISTS `usergroups` (
   `image` varchar(300) NOT NULL DEFAULT '',
   `canviewwolinvis` tinyint(1) NOT NULL DEFAULT '0',
   PRIMARY KEY (`gid`)
-) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `users` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
@@ -3606,7 +3606,7 @@ CREATE TABLE IF NOT EXISTS `users` (
   KEY `uploaded` (`uploaded`),
   KEY `added` (`added`),
   KEY `usergroup` (`usergroup`)
-) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 
 CREATE TABLE IF NOT EXISTS `user_devices` (
