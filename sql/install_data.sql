@@ -425,4 +425,5 @@ INSERT IGNORE INTO `staffpanel` (`id`, `name`, `description`, `filename`, `userg
 (132, 'langcheck', 'Checks language files: missing, unused and mismatched keys', 'langcheck.php', '[8]'),
 (133, 'check_update', 'Update check (GitHub)', 'check_update.php', '[8]'),
 (136, 'claims', 'Claims: keepers and monthly norm', 'claims.php', '[6],[7],[8]'),
-(137, 'torrent_edit', 'Edit torrent files', 'torrent_edit.php', '[8]');
+(137, 'torrent_edit', 'Edit torrent files', 'torrent_edit.php', '[8]'),
+(138, 'loadtest', 'Announce load test', 'loadtest.php', '[8]');
