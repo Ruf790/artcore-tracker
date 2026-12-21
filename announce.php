@@ -34,7 +34,12 @@ function stop(string $msg): never
 // Ответ клиенту не прерываем (трекер не должен падать из-за статистики), но сбой больше не теряется.
 function dbx(mysqli_stmt $stmt, string $ctx): bool
 {
-    if (mysqli_stmt_execute($stmt)) return true;
+    for ($try = 1; ; $try++) {
+        if (mysqli_stmt_execute($stmt)) return true;
+        // 1213 — дедлок: InnoDB откатил этот запрос целиком, его можно безопасно повторить
+        if (mysqli_stmt_errno($stmt) !== 1213 || $try >= 5) break;
+        usleep(random_int(5000, 30000) * $try);
+    }
     error_log('announce.php: ' . $ctx . ': ' . mysqli_stmt_error($stmt));
     return false;
 }
@@ -415,7 +420,10 @@ if ($passkey === 'tssespecialtorrentv1byxamsep2007') {
 // Без исключений: иначе на PHP 8.1+ любая SQL-ошибка даёт fatal и проверки возвращаемых значений не работают
 mysqli_report(MYSQLI_REPORT_OFF);
 $db = @mysqli_connect($mysql_host, $mysql_user, $mysql_pass, $mysql_db);
-if (!$db) stop($l['cerror']);
+if (!$db) {
+    error_log('announce.php: connect: ' . mysqli_connect_errno() . ' ' . mysqli_connect_error());
+    stop($l['cerror']);
+}
 mysqli_set_charset($db, 'utf8mb4');
 
 // ── Загрузка торрента и пользователя ─────────────────────
