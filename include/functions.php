@@ -2126,7 +2126,7 @@ function get_server_load(): string
         return 'unknown';
     }
 
-    $returnload = trim($serverload[0] ?? '');
+    $returnload = trim((string)($serverload[0] ?? ''));
 
     return $returnload;
 }
