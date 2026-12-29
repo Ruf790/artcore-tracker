@@ -3667,57 +3667,22 @@ if ($artcore->input['action'] === 'sessions') {
     $uid      = (int)$artcore->user['id'];
     $postCode = htmlspecialchars($artcore->post_code, ENT_QUOTES, 'UTF-8');
 
-    $session_query = $db->sql_query_prepared("SELECT * FROM sessions WHERE uid = ? LIMIT 1", [$uid]);
-    $session_row   = $session_query ? $db->fetch_array($session_query) : null;
+    // Все места, где открыт аккаунт. После перезапуска браузер получает новую сессию,
+    // поэтому входы с одного браузера и IP собраны в одну строку. Это устройство первым
+    $session_rows  = [];
+    $session_query = $db->sql_query_prepared(
+        "SELECT ip, useragent, MAX(`time`) AS last_time, COUNT(*) AS cnt, MAX(sid = ?) AS is_current
+         FROM sessions WHERE uid = ?
+         GROUP BY ip, useragent
+         ORDER BY is_current DESC, last_time DESC
+         LIMIT 20",
+        [(string)$session->sid, $uid]
+    );
+    while ($session_query && ($row = $db->fetch_array($session_query))) {
+        $session_rows[] = $row;
+    }
 
-    // ── Parse user agent into a friendly browser / OS label ────────────────
-    $ua = $session_row['useragent'] ?? '';
-
-    $browser = $lang->usercp['lbl_unknown_browser'];
-    if (preg_match('/Edg\/([\d.]+)/i', $ua, $m))        { $browser = 'Microsoft Edge ' . $m[1]; }
-    elseif (preg_match('/OPR\/([\d.]+)/i', $ua, $m))    { $browser = 'Opera ' . $m[1]; }
-    elseif (preg_match('/Firefox\/([\d.]+)/i', $ua, $m)){ $browser = 'Firefox ' . $m[1]; }
-    elseif (preg_match('/Chrome\/([\d.]+)/i', $ua, $m)) { $browser = 'Chrome ' . $m[1]; }
-    elseif (preg_match('/Version\/([\d.]+).*Safari/i', $ua, $m)) { $browser = 'Safari ' . $m[1]; }
-    elseif (preg_match('/Safari\/([\d.]+)/i', $ua, $m)) { $browser = 'Safari ' . $m[1]; }
-
-    $os = $lang->usercp['lbl_unknown_os'];
-    if (str_contains($ua, 'Windows NT 10.0'))      { $os = 'Windows 10/11'; }
-    elseif (str_contains($ua, 'Windows NT 6.3'))   { $os = 'Windows 8.1'; }
-    elseif (str_contains($ua, 'Windows NT 6.1'))   { $os = 'Windows 7'; }
-    elseif (str_contains($ua, 'Windows'))          { $os = 'Windows'; }
-    elseif (str_contains($ua, 'Android'))          { $os = 'Android'; }
-    elseif (preg_match('/iPhone|iPad|iPod/', $ua)) { $os = 'iOS'; }
-    elseif (str_contains($ua, 'Mac OS X'))         { $os = 'macOS'; }
-    elseif (str_contains($ua, 'Linux'))            { $os = 'Linux'; }
-
-    $device_icon = match (true) {
-        $os === 'Android' || $os === 'iOS' => 'fa-mobile-screen',
-        default => 'fa-desktop',
-    };
-
-    // ── IP + geolocation ────────────────────────────────────────────────────
     require_once INC_PATH . '/functions_loginattemptcheck.php';
-
-    $ip = '';
-    if (!empty($session_row['ip'])) {
-        // ip column is varbinary — convert back to readable string
-        $ip = inet_ntop($session_row['ip']) ?: '';
-    }
-
-    $geo      = $ip ? geo_by_ip($ip) : ['country' => '', 'city' => ''];
-    $location = trim(($geo['city'] ?? '') . (($geo['city'] && $geo['country']) ? ', ' : '') . ($geo['country'] ?? ''));
-    if ($location === '') {
-        $location = $lang->usercp['lbl_unknown_location'];
-    }
-
-    $last_active = !empty($session_row['time'])
-        ? my_datee('relative', (int)$session_row['time'])
-        : $lang->usercp['lbl_unknown'];
-
-    // Current cookie sid vs stored sid — should always match for the active session
-    $current_sid = $artcore->cookies['sid'] ?? '';
-    $is_current   = !empty($session_row['sid']) && $session_row['sid'] === $current_sid;
 
     stdhead($lang->usercp['lbl_active_session']);
     build_breadcrumb();
@@ -3746,6 +3711,40 @@ if ($artcore->input['action'] === 'sessions') {
 
         return [$b, $o, $i];
     };
+
+    // Место по IP спрашивается у внешнего сервиса: каждый адрес один раз и не больше пяти за страницу
+    $places  = [];
+    $lookups = 0;
+    $place_of = static function (string $ip) use (&$places, &$lookups, $lang): string {
+        if ($ip === '') {
+            return $lang->usercp['lbl_unknown_location'];
+        }
+        if (!isset($places[$ip])) {
+            $geo = $lookups++ < 5 ? geo_by_ip($ip) : [];
+            $places[$ip] = implode(', ', array_filter([$geo['city'] ?? '', $geo['country'] ?? '']))
+                ?: $lang->usercp['lbl_unknown_location'];
+        }
+        return $places[$ip];
+    };
+
+    $sessions_html = '';
+    foreach ($session_rows as $row) {
+        [$s_browser, $s_os, $s_icon] = $parse_ua((string)$row['useragent']);
+        $ip         = $row['ip'] !== '' ? (string)@inet_ntop($row['ip']) : '';   // varbinary → строка
+        $is_current = (int)$row['is_current'] === 1;
+
+        $sessions_html .= '<div class="st-dev">'
+            . '<span class="st-ico ' . ($is_current ? 'st-soft-success' : 'st-soft-muted') . '"><i class="fa-solid ' . $s_icon . '"></i></span>'
+            . '<div class="st-dev__body">'
+            .   '<div class="st-dev__name">' . htmlspecialchars(sprintf($lang->usercp['lbl_browser_on_os'], $s_browser, $s_os))
+            .     ($is_current ? '<span class="st-badge st-soft-success ms-2"><i class="fa-solid fa-circle-check"></i>' . $lang->usercp['lbl_this_device'] . '</span>' : '')
+            .     ((int)$row['cnt'] > 1 ? '<span class="st-badge st-soft-muted ms-2">×' . (int)$row['cnt'] . '</span>' : '')
+            .   '</div>'
+            .   '<div class="st-meta">' . htmlspecialchars($place_of($ip)) . ' &bull; ' . htmlspecialchars($ip ?: $lang->usercp['lbl_unknown_ip'])
+            .     ' &bull; ' . $lang->usercp['lbl_last_active'] . ': ' . my_datee('relative', (int)$row['last_time']) . '</div>'
+            . '</div>'
+            . '</div>';
+    }
 
     $devices_html = '';
     $devices_query = $db->sql_query_prepared("SELECT * FROM user_devices WHERE uid = ? ORDER BY last_seen DESC", [$uid]);
@@ -3779,27 +3778,17 @@ if ($artcore->input['action'] === 'sessions') {
             . $lang->usercp['hint_no_devices'] . '</div>';
     }
 
-    $this_badge = $is_current
-        ? '<span class="st-badge st-soft-success ms-2"><i class="fa-solid fa-circle-check"></i>' . $lang->usercp['lbl_this_device'] . '</span>'
-        : '';
-
     echo ucp_open('fa-shield-halved', 'primary', $lang->usercp['lbl_session_security'], $lang->usercp['hint_session_sub'])
 
         . '<div class="st-notice st-soft-info mb-3"><i class="fa-solid fa-circle-info"></i>'
         .   '<div><strong>' . $lang->usercp['lbl_one_session'] . '</strong><br>' . $lang->usercp['hint_one_session'] . '</div></div>'
 
-        // Текущая сессия
-        . '<div class="st-card st-form-card"><div class="st-card__body d-flex align-items-start gap-3">'
-        .   '<div class="st-head__icon st-soft-primary"><i class="fa-solid ' . $device_icon . '"></i></div>'
-        .   '<div class="min-w-0">'
-        .     '<div class="st-title fs-5">' . htmlspecialchars(sprintf($lang->usercp['lbl_browser_on_os'], $browser, $os)) . $this_badge . '</div>'
-        .     '<div class="st-head__meta">'
-        .       '<span><i class="fa-solid fa-location-dot"></i>' . htmlspecialchars($location) . '</span>'
-        .       '<span><i class="fa-solid fa-network-wired"></i>' . htmlspecialchars($ip ?: $lang->usercp['lbl_unknown_ip']) . '</span>'
-        .       '<span><i class="fa-solid fa-clock"></i>' . $lang->usercp['lbl_last_active'] . ': ' . $last_active . '</span>'
-        .     '</div>'
-        .   '</div>'
-        . '</div></div>'
+        // Все действующие входы
+        . '<div class="st-card st-form-card">'
+        .   '<div class="st-card__head"><span class="st-ico st-soft-primary"><i class="fa-solid fa-shield-halved"></i></span>'
+        .   '<span>' . $lang->usercp['lbl_active_session'] . '</span></div>'
+        .   $sessions_html
+        . '</div>'
 
         // Известные устройства
         . '<div class="st-card st-form-card">'
@@ -3813,7 +3802,7 @@ if ($artcore->input['action'] === 'sessions') {
         .   '<input type="hidden" name="action" value="do_sessions" />'
         .   '<input type="hidden" name="my_post_key" value="' . $postCode . '" />'
         .   '<div class="flex-grow-1 min-w-0 text-secondary">' . $lang->usercp['hint_logout_everywhere'] . '</div>'
-        .   '<button type="submit" class="btn btn-danger st-pill"'
+        .   '<button type="submit" class="btn btn-danger st-pill flex-shrink-0 text-nowrap"'
         .     ' data-ags-confirm="' . htmlspecialchars_uni($lang->usercp['js_confirm_logout_all']) . '" data-ags-danger="1">'
         .     '<i class="fa-solid fa-right-from-bracket me-2"></i>' . $lang->usercp['btn_logout_everywhere']
         .   '</button>'
