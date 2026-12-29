@@ -1,0 +1,14 @@
+/include/config.php
+/include/config_announce.php
+/include/settings.php
+/cache/
+/config/
+/error_logs/
+/torrents/
+/uploads/
+/wolraf/
+/.well-known/
+backup/
+backup_php/
+*.log
+*22222*
