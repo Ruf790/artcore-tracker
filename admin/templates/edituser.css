@@ -1,0 +1,291 @@
+/* ============================================================================
+   edituser.css — редактирование пользователя (admin/edituser.php)
+   Базовые компоненты (.st-card, .st-head, .st-ico, .st-badge, .st-kpi, .st-rows,
+   .st-toolbar, .st-empty, .st-submitbar) — из общего st-ui.css.
+   Здесь только своё. Всё под .eu-page, только переменные Bootstrap.
+   ============================================================================ */
+
+.eu-page { padding-top: .75rem; padding-bottom: 2rem; }
+.eu-page--narrow { max-width: 760px; }
+
+/* ── Серые KPI-плитки с иконкой в углу ─────────────────────────────────────
+   (если визуальный слой уже есть в st-ui.css, первые 4 правила можно удалить) */
+.eu-page .st-kpi--muted { background: var(--bs-tertiary-bg); }
+.eu-page .st-kpi { position: relative; overflow: hidden; }
+.eu-page .st-kpi > :not(.st-kpi__bg) { position: relative; z-index: 1; }
+.eu-page .st-kpi__bg {
+    position: absolute; right: -.4rem; bottom: -.7rem; font-size: 4.2rem;
+    opacity: .07; transform: rotate(-12deg); pointer-events: none;
+    color: var(--bs-emphasis-color);
+}
+.eu-page .st-kpi__val .st-badge { font-size: .5em; vertical-align: middle; }
+
+.eu-page .eu-kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: .75rem;
+}
+
+/* ── Шапка ─────────────────────────────────────────────────────────────── */
+.eu-page .eu-head__actions { display: flex; flex-wrap: wrap; gap: .4rem; justify-content: flex-end; flex: 0 1 auto; }
+.eu-page .st-head .st-badge { font-size: .72em; }
+.eu-page .eu-tools { justify-content: space-between; }
+
+/* ── Вкладки-пилюли: одна линия на десктопе, свайп на телефоне ─────────── */
+.eu-page .eu-tabs-card { padding: .5rem; }
+.eu-page .eu-tabs {
+    display: flex; flex-wrap: nowrap; gap: .3rem; margin: 0; padding: 0; list-style: none;
+    overflow-x: auto; scrollbar-width: none;
+}
+.eu-page .eu-tabs::-webkit-scrollbar { display: none; }
+.eu-page .eu-tabs li { flex: 1 0 auto; }
+.eu-page .eu-tab {
+    display: flex; align-items: center; justify-content: center; gap: .45rem;
+    width: 100%; height: 100%;
+    padding: .5rem .85rem; border: 0; border-radius: 999px;
+    background: transparent; color: var(--bs-secondary-color);
+    font-size: .86em; font-weight: 600; white-space: nowrap;
+    transition: background-color .15s ease, color .15s ease;
+}
+.eu-page .eu-tab:hover { background: var(--bs-tertiary-bg); color: var(--bs-emphasis-color); }
+.eu-page .eu-tab.active { background: var(--bs-primary); color: #fff; box-shadow: 0 6px 14px -8px var(--bs-primary); }
+.eu-page .eu-tab span { overflow: hidden; text-overflow: ellipsis; }
+
+@media (min-width: 992px) {
+    /* все 14 вкладок в одну линию: у неактивных только иконка (полное имя — в title),
+       активная раскрывается с подписью */
+    .eu-page .eu-tabs { gap: .15rem; overflow: visible; }
+    .eu-page .eu-tabs li { flex: 1 1 0; min-width: 0; }
+    .eu-page .eu-tabs li:has(.eu-tab.active) { flex: 0 0 auto; }
+    .eu-page .eu-tab { padding: .55rem .5rem; font-size: .86em; }
+    .eu-page .eu-tab i { font-size: 1.05em; }
+    .eu-page .eu-tab:not(.active) span { display: none; }
+    .eu-page .eu-tab.active { padding-left: .95rem; padding-right: .95rem; }
+}
+
+/* Вкладки внутри карточки (торренты, жалобы, инвайты) */
+.eu-page .eu-subtabs { display: flex; flex-wrap: nowrap; gap: .3rem; margin: 0; padding: 0; list-style: none; overflow-x: auto; scrollbar-width: none; }
+.eu-page .eu-subtabs::-webkit-scrollbar { display: none; }
+.eu-page .eu-subtab {
+    display: inline-flex; align-items: center; gap: .4rem; white-space: nowrap;
+    padding: .38rem .8rem; border: 0; border-radius: 999px;
+    background: var(--bs-body-bg); color: var(--bs-secondary-color);
+    font-size: .86em; font-weight: 600;
+}
+.eu-page .eu-subtab:hover { color: var(--bs-emphasis-color); }
+.eu-page .eu-subtab.active { background: var(--bs-primary-bg-subtle); color: var(--bs-primary-text-emphasis); }
+.eu-page .eu-count {
+    padding: .05rem .5rem; border-radius: 999px; font-size: .82em;
+    background: var(--bs-tertiary-bg); color: var(--bs-secondary-color);
+}
+.eu-page .eu-subtab.active .eu-count { background: var(--bs-body-bg); color: inherit; }
+
+/* ── Карточки, поля ────────────────────────────────────────────────────── */
+.eu-page .eu-card { overflow: hidden; }
+.eu-page .eu-flush { padding: 0; }
+.eu-page .eu-field { margin-bottom: 1rem; }
+.eu-page .eu-field:last-child { margin-bottom: 0; }
+.eu-page .eu-lbl {
+    display: flex; align-items: center; gap: .45rem; flex-wrap: wrap;
+    margin-bottom: .35rem; font-size: .88em; font-weight: 600; color: var(--bs-secondary-color);
+}
+.eu-page .eu-lbl > i { opacity: .75; }
+.eu-page .eu-hint { font-size: .82em; font-weight: 400; color: var(--bs-secondary-color); }
+.eu-page .eu-field .eu-hint { margin-top: .3rem; }
+.eu-page .eu-mono { font-family: var(--bs-font-monospace); font-size: .85em; }
+.eu-page .eu-select-auto { width: auto; }
+.eu-page .form-control,
+.eu-page .form-select { border-radius: .6rem; }
+
+/* Переключатели (строки с form-switch) */
+.eu-page .eu-switches { border: 1px solid var(--bs-border-color); border-radius: .8rem; overflow: hidden; }
+.eu-page .eu-card .eu-flush > .eu-switches { border: 0; border-radius: 0; }
+.eu-page .eu-switch {
+    display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+    margin: 0; padding: .65rem .95rem; cursor: pointer;
+    border-bottom: 1px solid var(--bs-border-color-translucent);
+    transition: background-color .15s ease;
+}
+.eu-page .eu-switch:last-child { border-bottom: 0; }
+.eu-page .eu-switch:hover { background: var(--bs-tertiary-bg); }
+.eu-page .eu-switch__text { display: flex; flex-direction: column; }
+.eu-page .eu-switch__lbl { display: flex; align-items: baseline; gap: .55rem; font-size: .93em; }
+.eu-page .eu-switch__lbl i { width: 1.1rem; text-align: center; color: var(--bs-secondary-color); }
+.eu-page .eu-switch .form-switch .form-check-input { width: 2.4em; height: 1.25em; cursor: pointer; float: none; margin: 0; }
+.eu-page .eu-switch:has(.form-check-input:checked) .eu-switch__lbl i { color: var(--bs-primary); }
+
+/* Заметки-плашки */
+.eu-page .eu-note {
+    display: flex; align-items: flex-start; gap: .75rem;
+    padding: .75rem 1rem; border-radius: .8rem;
+    background: var(--bs-tertiary-bg); color: var(--bs-body-color);
+    border-left: 3px solid var(--bs-border-color);
+    font-size: .92em;
+}
+.eu-page .eu-note > i { margin-top: .2rem; opacity: .85; }
+.eu-page .eu-note--info    { background: var(--bs-info-bg-subtle);    border-left-color: var(--bs-info);    color: var(--bs-info-text-emphasis); }
+.eu-page .eu-note--success { background: var(--bs-success-bg-subtle); border-left-color: var(--bs-success); color: var(--bs-success-text-emphasis); }
+.eu-page .eu-note--warning { background: var(--bs-warning-bg-subtle); border-left-color: var(--bs-warning); color: var(--bs-warning-text-emphasis); }
+.eu-page .eu-note--danger  { background: var(--bs-danger-bg-subtle);  border-left-color: var(--bs-danger);  color: var(--bs-danger-text-emphasis); }
+.eu-page .eu-note .eu-hint { color: inherit; opacity: .8; }
+
+/* Чипы со счётчиками */
+.eu-page .eu-chips { display: flex; flex-wrap: wrap; gap: .45rem; }
+.eu-page .eu-chip {
+    display: inline-flex; align-items: center; gap: .4rem;
+    padding: .35rem .8rem; border-radius: 999px; font-size: .86em;
+    background: var(--bs-tertiary-bg); color: var(--bs-secondary-color);
+    border: 1px solid var(--bs-border-color-translucent);
+}
+.eu-page .eu-chip b, .eu-page .eu-chip strong { color: var(--bs-emphasis-color); }
+.eu-page .eu-chip .text-muted { color: inherit !important; }
+
+/* ── Аватар ────────────────────────────────────────────────────────────── */
+.eu-page .eu-ava-wrap { display: flex; justify-content: center; margin-bottom: 1rem; }
+.eu-page .eu-ava { position: relative; width: 8rem; height: 8rem; }
+.eu-page .eu-ava > div:first-child,
+.eu-page .eu-ava img { width: 100%; height: 100%; }
+.eu-page .eu-ava img {
+    display: block; object-fit: cover; border-radius: 1.1rem;
+    border: 1px solid var(--bs-border-color); background: var(--bs-tertiary-bg);
+}
+.eu-page .eu-ava--edit { cursor: pointer; }
+.eu-page .eu-ava .avatar-overlay {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    border-radius: 1.1rem; background: rgba(0, 0, 0, .55); color: #fff;
+    font-size: .85em; font-weight: 600;
+    opacity: 0; transition: opacity .15s ease; pointer-events: none;
+}
+.eu-page .eu-ava--edit:focus-visible .avatar-overlay { opacity: 1; }
+.eu-page .eu-ava:not(.eu-ava--edit) .avatar-overlay { display: none; }
+.eu-page .eu-ava__progress {
+    display: none; position: absolute; left: .5rem; right: .5rem; bottom: .5rem; z-index: 3;
+    height: .3rem; border-radius: 999px; overflow: hidden; background: var(--bs-secondary-bg);
+}
+.eu-page .eu-ava__progress > div { height: 100%; width: 0; background: var(--bs-primary); transition: width .15s ease; }
+
+/* Подпись / превью ЛС */
+.eu-page .eu-sig {
+    padding: .75rem .9rem; border-radius: .7rem;
+    background: var(--bs-tertiary-bg); border: 1px dashed var(--bs-border-color);
+    overflow-wrap: anywhere; max-height: 16rem; overflow: auto;
+}
+.eu-page .eu-sig img { max-width: 100%; height: auto; }
+.eu-page .eu-sig--preview { min-height: 6rem; }
+
+/* ── Списки ────────────────────────────────────────────────────────────── */
+.eu-page .eu-list { list-style: none; margin: 0; padding: 0; }
+.eu-page .eu-list--scroll { max-height: 22rem; overflow-y: auto; }
+.eu-page .eu-list__item {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem;
+    padding: .6rem 1.1rem; border-bottom: 1px solid var(--bs-border-color-translucent);
+}
+.eu-page .eu-list__item:last-child { border-bottom: 0; }
+.eu-page .eu-list__item:hover { background: var(--bs-tertiary-bg); }
+.eu-page .eu-list__main { font-weight: 600; font-size: .93em; overflow-wrap: anywhere; }
+.eu-page .eu-list__main a { text-decoration: none; }
+.eu-page .eu-list__sub { font-size: .8em; color: var(--bs-secondary-color); overflow-wrap: anywhere; }
+.eu-page .eu-list__side { flex: 0 0 auto; white-space: nowrap; }
+
+/* ── Таблицы ───────────────────────────────────────────────────────────── */
+.eu-page .eu-table { --bs-table-bg: transparent; font-size: .9em; }
+.eu-page .eu-table > thead th {
+    background: var(--bs-tertiary-bg); color: var(--bs-secondary-color);
+    font-size: .8em; font-weight: 600; text-transform: uppercase; letter-spacing: .03em;
+    white-space: nowrap; border-bottom-width: 1px; padding: .55rem .75rem;
+}
+.eu-page .eu-table > tbody td { padding: .55rem .75rem; border-color: var(--bs-border-color-translucent); }
+.eu-page .eu-table > tbody tr:last-child td { border-bottom: 0; }
+.eu-page .eu-table a { text-decoration: none; }
+.eu-page .eu-td-name { min-width: 14rem; max-width: 28rem; overflow-wrap: anywhere; }
+.eu-page .eu-td-progress { min-width: 8rem; }
+/* проблемные строки (если визуальный слой st-ui.css ещё не подключён) */
+.eu-page .eu-table tr.st-row--bad > td { background: color-mix(in srgb, var(--bs-danger-bg-subtle) 30%, transparent); }
+.eu-page .eu-table tr.st-row--bad { box-shadow: inset 3px 0 0 var(--bs-danger); }
+
+/* Прогресс (нативный <progress>, без inline-стилей) */
+.eu-page .eu-progress {
+    display: block; width: 100%; height: .4rem; border: 0; border-radius: 999px; overflow: hidden;
+    appearance: none; background: var(--bs-secondary-bg); color: var(--bs-primary);
+}
+.eu-page .eu-progress::-webkit-progress-bar { background: var(--bs-secondary-bg); border-radius: 999px; }
+.eu-page .eu-progress::-webkit-progress-value { background: currentColor; border-radius: 999px; }
+.eu-page .eu-progress::-moz-progress-bar { background: currentColor; border-radius: 999px; }
+.eu-page .eu-progress--success { color: var(--bs-success); }
+.eu-page .eu-progress--info    { color: var(--bs-info); }
+.eu-page .eu-progress--warning { color: var(--bs-warning); }
+.eu-page .eu-progress--danger  { color: var(--bs-danger); }
+
+/* ── Графики ───────────────────────────────────────────────────────────── */
+.eu-page .eu-chart { position: relative; height: 18rem; }
+.eu-page .eu-chart--sm { height: 13rem; }
+
+/* ── Пасскей ───────────────────────────────────────────────────────────── */
+.eu-page .eu-passkey { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.eu-page .eu-passkey__val {
+    padding: .45rem .8rem; border-radius: .6rem; letter-spacing: .08em;
+    background: var(--bs-tertiary-bg); border: 1px solid var(--bs-border-color);
+    color: var(--bs-emphasis-color); overflow-wrap: anywhere;
+    transition: filter .15s ease;
+}
+.eu-page .eu-passkey__val.is-hidden { filter: blur(5px); user-select: none; }
+
+/* ── Аудит: таймлайн ───────────────────────────────────────────────────── */
+.eu-page .eu-timeline { list-style: none; margin: 0; padding: 0; position: relative; }
+.eu-page .eu-timeline::before {
+    content: ""; position: absolute; left: 1.1rem; top: .5rem; bottom: .5rem;
+    width: 2px; background: var(--bs-border-color-translucent);
+}
+.eu-page .eu-timeline__item { position: relative; display: flex; gap: .85rem; padding: .45rem 0; }
+.eu-page .eu-timeline__item > .st-ico { position: relative; z-index: 1; box-shadow: 0 0 0 3px var(--bs-body-bg); }
+.eu-page .eu-timeline__body { flex: 1 1 auto; padding-bottom: .5rem; border-bottom: 1px solid var(--bs-border-color-translucent); }
+.eu-page .eu-timeline__item:last-child .eu-timeline__body { border-bottom: 0; }
+.eu-page .eu-timeline__top { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; }
+.eu-page .eu-timeline__act { font-weight: 600; font-size: .93em; overflow-wrap: anywhere; }
+
+/* ── Дерево приглашений ────────────────────────────────────────────────── */
+.eu-page .eu-tree { list-style: none; margin: 0; padding: 0 0 0 1.4rem; border-left: 2px solid var(--bs-border-color-translucent); }
+.eu-page .eu-tree--root { padding-left: 0; border-left: 0; }
+.eu-page .eu-tree__row {
+    display: flex; align-items: center; flex-wrap: wrap; gap: .35rem .5rem;
+    padding: .4rem .5rem; border-radius: .6rem;
+}
+.eu-page .eu-tree__row:hover { background: var(--bs-tertiary-bg); }
+.eu-page .eu-tree__row a { text-decoration: none; }
+.eu-page .eu-tree__toggle {
+    display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; padding: 0;
+    border: 0; border-radius: 50%; background: var(--bs-tertiary-bg); color: var(--bs-secondary-color);
+    font-size: .7rem;
+}
+.eu-page .eu-tree__toggle i { transition: transform .15s ease; }
+.eu-page .eu-tree__toggle[aria-expanded="false"] i { transform: rotate(-90deg); }
+.eu-page .eu-tree__toggle--leaf { background: transparent; font-size: .4rem; }
+.eu-page .eu-tree__node.is-collapsed > .eu-tree { display: none; }
+
+/* ── Модальные окна (ЛС, бан) — внутри .eu-page, st-* работают ───────── */
+.eu-page .eu-bbbar { display: flex; flex-wrap: wrap; gap: .25rem; margin-bottom: .5rem; }
+.eu-page .eu-modal .modal-content { border-radius: 1rem; }
+
+/* ── Тосты ─────────────────────────────────────────────────────────────── */
+.eu-toasts { z-index: 1100; }
+.eu-toast .toast-header { border-bottom: 0; }
+
+/* ── Пусто ─────────────────────────────────────────────────────────────── */
+.eu-page .eu-empty__title { font-weight: 600; color: var(--bs-emphasis-color); margin-bottom: .2rem; }
+
+/* ── Адаптив ───────────────────────────────────────────────────────────── */
+@media (max-width: 991.98px) {
+    .eu-page .eu-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 575.98px) {
+    .eu-page .eu-head__actions { justify-content: flex-start; width: 100%; }
+    .eu-page .eu-tools { justify-content: flex-start; }
+    .eu-page .eu-list__item { flex-wrap: wrap; }
+    .eu-page .eu-ava { width: 6.5rem; height: 6.5rem; }
+    .eu-page #euSaveBar > div { width: 100%; flex-wrap: nowrap; }
+    .eu-page #euSaveBar .btn { flex: 1 1 0; white-space: nowrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .eu-page .eu-tab, .eu-page .eu-switch, .eu-page .eu-passkey__val,
+    .eu-page .eu-tree__toggle i, .eu-page .eu-ava .avatar-overlay { transition: none; }
+}

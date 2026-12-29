@@ -1,0 +1,94 @@
+/* usercp.php (главная User CP) — шапка с сеткой, как в профиле, и плитки.
+   Подключается вместе со st-ui.css. Всё под .uh-home (префикс uh-). */
+
+/* ── Шапка ────────────────────────────────────────────────────── */
+.uh-home .uh-head {
+    position: relative; overflow: hidden;
+    display: flex; align-items: center; gap: 1.2rem;
+    padding: 3.4rem 1.4rem 1.25rem; margin-bottom: .85rem;
+}
+.uh-home .uh-head > :not(.uh-cover) { position: relative; z-index: 1; }
+.uh-home .uh-cover {
+    position: absolute; inset: 0 0 auto 0; height: 5.2rem; z-index: 0;
+    background-color: var(--bs-secondary-bg);
+    background-image:
+        linear-gradient(var(--bs-body-bg) 2px, transparent 2px),
+        linear-gradient(90deg, var(--bs-body-bg) 2px, transparent 2px);
+    background-size: 20px 20px;
+    background-position: -1px -1px;
+}
+.uh-home .uh-cover::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(180deg, transparent 45%, var(--bs-body-bg) 100%);
+}
+.uh-home .uh-cover__grp {
+    position: absolute; top: .6rem; right: .9rem; z-index: 1;
+    padding: .15rem .65rem; border-radius: 50rem;
+    font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+    color: var(--bs-secondary-color); background: var(--bs-body-bg); border: 1px solid var(--bs-border-color);
+}
+
+/* ── Аватар ───────────────────────────────────────────────────── */
+.uh-home .uh-ava { flex: 0 0 auto; position: relative; width: 7rem; height: 7rem; }
+.uh-home .uh-ava img,
+.uh-home .uh-ava__none {
+    width: 100%; height: 100%; display: block; object-fit: cover; cursor: pointer;
+    border-radius: 50%; border: 4px solid var(--bs-body-bg); background: var(--bs-tertiary-bg);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--uh-c, var(--bs-primary)) 55%, transparent), 0 .4rem 1rem rgba(0, 0, 0, .12);
+}
+.uh-home .uh-ava__none { display: grid; place-items: center; font-size: 2.4rem; color: var(--bs-secondary-color); }
+.uh-home .uh-ava__edit {
+    position: absolute; right: 0; bottom: 0; width: 2.1rem; height: 2.1rem; margin: 0;
+    display: grid; place-items: center; border-radius: 50%; cursor: pointer; font-size: .85rem;
+    color: #fff; background: var(--bs-primary); border: 3px solid var(--bs-body-bg);
+    transition: transform .15s ease;
+}
+.uh-home .uh-ava__edit:hover { transform: scale(1.1); }
+
+/* ── Имя, метки, кнопки ───────────────────────────────────────── */
+.uh-home .uh-name { font-size: 1.7rem; line-height: 1.2; }
+.uh-home .uh-name a { text-decoration: none; }
+.uh-home .uh-chips { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .55rem; }
+.uh-home .uh-chip {
+    display: inline-flex; align-items: center; gap: .45rem; min-width: 0; max-width: 100%;
+    padding: .2rem .7rem; border-radius: 50rem; font-size: .8em; overflow-wrap: anywhere;
+    color: var(--bs-secondary-color); background: var(--bs-body-bg); border: 1px solid var(--bs-border-color-translucent);
+}
+.uh-home .uh-chip strong { color: var(--bs-emphasis-color); font-weight: 600; }
+.uh-home .uh-chip--on { color: var(--bs-success); font-weight: 700; }
+.uh-home .uh-dot {
+    width: .5rem; height: .5rem; border-radius: 50%;
+    background: var(--bs-success); box-shadow: 0 0 0 3px var(--bs-success-bg-subtle);
+}
+.uh-home .uh-btns { flex: 0 0 auto; display: flex; flex-direction: column; gap: .4rem; }
+
+/* ── Плитки ───────────────────────────────────────────────────── */
+.uh-home .uh-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
+.uh-home .st-kpi {
+    position: relative; overflow: hidden; align-items: flex-start; min-height: 5.6rem;
+    background: var(--bs-tertiary-bg);
+}
+.uh-home .st-kpi > :not(.st-kpi__bg) { position: relative; z-index: 1; }
+.uh-home .st-kpi__bg {
+    position: absolute; right: -.4rem; bottom: -.7rem; font-size: 4.2rem;
+    opacity: .07; transform: rotate(-12deg); pointer-events: none; color: var(--bs-emphasis-color);
+}
+.uh-home .uh-kpi__sub { margin-top: .3rem; font-size: .76em; line-height: 1.35; color: var(--bs-secondary-color); }
+
+@media (max-width: 1199.98px) {
+    .uh-home .uh-head { flex-wrap: wrap; }
+    .uh-home .uh-head > .uh-info { flex: 1 1 calc(100% - 8.5rem); }
+    .uh-home .uh-btns { flex-direction: row; flex-wrap: wrap; width: 100%; }
+}
+@media (max-width: 767.98px) {
+    .uh-home .uh-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 575.98px) {
+    .uh-home .uh-head { padding: 2.6rem 1rem 1rem; gap: .9rem; }
+    .uh-home .uh-head > .uh-info { flex-basis: calc(100% - 6.5rem); }
+    .uh-home .uh-ava { width: 5.2rem; height: 5.2rem; }
+    .uh-home .uh-name { font-size: 1.3rem; }
+    .uh-home .st-kpi { padding: .7rem .8rem; }
+    .uh-home .st-kpi > .st-ico { display: none; }
+    .uh-home .st-kpi__val { font-size: 1.15rem; }
+}

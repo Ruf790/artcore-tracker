@@ -1,0 +1,127 @@
+/* =============================================================================
+   footer.css — page footer (footer.php):
+     .ft-site  — public footer: counters, links, site name (everyone)
+     .ft-panel — debug panel (staff only)
+   Same look as st-ui.css, but self-contained: the footer is also printed on
+   pages that do not load st-ui.css. Everything is scoped under
+   .ft-site / .ft-panel.
+   ============================================================================= */
+
+.ft-panel {
+  margin-top: 1.5rem;
+  margin-bottom: 1rem;
+  font-size: 1rem;
+  text-align: start;
+  --ft-php: var(--bs-primary);
+  --ft-sql: var(--bs-orange);
+}
+.ft-panel .ft-card {
+  display: flex; align-items: center; gap: .85rem 1.5rem; flex-wrap: wrap;
+  padding: .95rem 1.2rem;
+  background: var(--bs-body-bg);
+  border: 1px solid var(--bs-border-color);
+  border-radius: .9rem;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
+}
+
+/* Icon + time + PHP/SQL split */
+.ft-panel .ft-main { display: flex; align-items: center; gap: .9rem; flex: 1 1 15rem; max-width: 30rem; min-width: 0; }
+.ft-panel .ft-ico {
+  flex: 0 0 auto; width: 2.6rem; height: 2.6rem; border-radius: .7rem;
+  display: grid; place-items: center; font-size: 1.1rem;
+  background: var(--bs-primary-bg-subtle); color: var(--bs-primary-text-emphasis);
+}
+.ft-panel .ft-time { flex: 1; min-width: 0; }
+.ft-panel .ft-time__title { font-size: .92rem; color: var(--bs-secondary-color); line-height: 1.25; }
+.ft-panel .ft-time__title b { color: var(--bs-emphasis-color); font-weight: 700; white-space: nowrap; }
+
+.ft-panel .ft-bar {
+  display: flex; gap: 2px; height: .35rem; margin: .4rem 0 .3rem;
+  border-radius: 999px; overflow: hidden; background: var(--bs-tertiary-bg);
+}
+.ft-panel .ft-bar span { display: block; height: 100%; min-width: 2px; }
+.ft-panel .ft-bar .is-php { background: var(--ft-php); }
+.ft-panel .ft-bar .is-sql { background: var(--ft-sql); }
+
+.ft-panel .ft-legend { display: flex; flex-wrap: wrap; gap: 0 .9rem; font-size: .78rem; color: var(--bs-secondary-color); }
+.ft-panel .ft-legend span { display: inline-flex; align-items: center; gap: .35rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ft-panel .ft-legend span::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: var(--ft-php); }
+.ft-panel .ft-legend .is-sql::before { background: var(--ft-sql); }
+
+/* Chips: second row */
+.ft-panel .ft-chips {
+  display: flex; flex-wrap: wrap; gap: .4rem; flex: 1 1 100%; min-width: 0;
+  padding-top: .85rem; border-top: 1px solid var(--bs-border-color-translucent);
+}
+.ft-panel .ft-chip {
+  display: inline-flex; align-items: center; gap: .45rem; white-space: nowrap;
+  padding: .35rem .8rem; border-radius: 999px; font-size: .84rem;
+  background: var(--bs-tertiary-bg); color: var(--bs-secondary-color);
+}
+.ft-panel .ft-chip i { opacity: .75; }
+.ft-panel .ft-chip b { color: var(--bs-emphasis-color); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Buttons */
+.ft-panel .ft-actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-inline-start: auto; }
+.ft-panel .ft-btn {
+  display: inline-flex; align-items: center; gap: .45rem; white-space: nowrap;
+  padding: .4rem .95rem; border: 1px solid transparent; border-radius: 999px;
+  font-size: .86rem; font-weight: 600; line-height: 1.5; cursor: pointer;
+  background: var(--bs-primary-bg-subtle); color: var(--bs-primary-text-emphasis);
+  transition: background-color .15s ease, color .15s ease, border-color .15s ease;
+}
+.ft-panel .ft-btn:hover { background: var(--bs-primary); color: #fff; }
+.ft-panel .ft-btn--ghost { background: transparent; color: var(--bs-secondary-color); border-color: var(--bs-border-color); }
+.ft-panel .ft-btn--ghost:hover { background: var(--bs-tertiary-bg); color: var(--bs-emphasis-color); }
+.ft-panel .ft-btn:focus-visible { outline: 2px solid var(--bs-primary); outline-offset: 2px; }
+
+@media (max-width: 575.98px) {
+  .ft-panel .ft-card { padding: .9rem; }
+  .ft-panel .ft-main { flex: 1 1 100%; max-width: none; }
+  .ft-panel .ft-actions { width: 100%; margin: 0; }
+  .ft-panel .ft-btn { flex: 1 1 auto; justify-content: center; }
+}
+
+/* ── Public footer ───────────────────────────────────────────────────────── */
+.ft-site { margin-top: 1.5rem; margin-bottom: 1rem; font-size: 1rem; text-align: start; }
+.ft-site ul { list-style: none; margin: 0; padding: 0; }
+.ft-site .ft-site__card {
+  background: var(--bs-body-bg); border: 1px solid var(--bs-border-color);
+  border-radius: .9rem; box-shadow: 0 1px 2px rgba(0, 0, 0, .04); overflow: hidden;
+}
+
+/* Counters */
+.ft-site .ft-stats {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem;
+  padding: .95rem 1.4rem; background: var(--bs-tertiary-bg);
+  border-bottom: 1px solid var(--bs-border-color);
+}
+.ft-site .ft-stat { display: flex; align-items: center; gap: .8rem; min-width: 0; }
+.ft-site .ft-stat > i { flex: 0 0 auto; width: 1.5rem; text-align: center; font-size: 1.15rem; color: var(--bs-secondary-color); }
+.ft-site .ft-stat b { display: block; font-size: 1.15rem; line-height: 1.15; color: var(--bs-emphasis-color); font-variant-numeric: tabular-nums; }
+.ft-site .ft-stat span { display: block; font-size: .82rem; color: var(--bs-secondary-color); }
+
+/* Link columns */
+.ft-site .ft-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem 1.5rem; padding: 1.2rem 1.4rem; }
+.ft-site .ft-col__title { font-family: 'Oswald', sans-serif; font-weight: 500; font-size: 1.05rem; color: var(--bs-emphasis-color); margin-bottom: .35rem; }
+.ft-site li a {
+  display: inline-flex; align-items: center; gap: .55rem; padding: .22rem 0;
+  font-size: .92rem; color: var(--bs-secondary-color); text-decoration: none; transition: color .15s ease;
+}
+.ft-site li a i { flex: 0 0 1.1rem; text-align: center; font-size: .85rem; opacity: .7; }
+.ft-site li a:hover { color: var(--bs-primary-text-emphasis); }
+.ft-site a:focus-visible { outline: 2px solid var(--bs-primary); outline-offset: 2px; border-radius: .25rem; }
+
+/* Bottom line */
+.ft-site .ft-bottom { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; padding: .75rem 1.4rem; }
+.ft-site .ft-cols + .ft-bottom { border-top: 1px solid var(--bs-border-color); }
+.ft-site .ft-brand { font-family: 'Oswald', sans-serif; font-weight: 600; color: var(--bs-emphasis-color); text-decoration: none; }
+.ft-site .ft-brand:hover { color: var(--bs-primary-text-emphasis); }
+.ft-site .ft-copy { font-size: .85rem; color: var(--bs-secondary-color); }
+.ft-site .ft-bottom__links { display: flex; flex-wrap: wrap; gap: 0 1.2rem; margin-inline-start: auto; }
+
+@media (max-width: 767.98px) {
+  .ft-site .ft-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: .9rem 1rem; }
+  .ft-site .ft-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 1rem; }
+  .ft-site .ft-bottom { padding: .75rem 1rem; }
+}

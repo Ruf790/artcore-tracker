@@ -1,0 +1,150 @@
+<?php
+
+
+/**
+ * Memcache Cache Handler
+ */
+class memcacheCacheHandler implements CacheHandlerInterface
+{
+	/**
+	 * The memcache server resource
+	 *
+	 * @var Memcache
+	 */
+	public $memcache;
+
+	/**
+	 * Unique identifier representing
+	 *
+	 * @var string
+	 */
+	public $unique_id;
+
+	function __construct()
+	{
+		global $artcore;
+
+		if(!function_exists("memcache_connect"))
+		{
+			// Check if our DB engine is loaded
+			if(!extension_loaded("Memcache"))
+			{
+				// Throw our super awesome cache loading error
+				$artcore->trigger_generic_error("memcache_load_error");
+				die;
+			}
+		}
+	}
+
+	/**
+	 * Connect and initialize this handler.
+	 *
+	 * @return boolean True if successful, false on failure
+	 */
+	function connect()
+	{
+		global $artcore;
+
+		$this->memcache = new Memcache;
+
+		if($artcore->config['memcache']['host'])
+		{
+			$artcore->config['memcache'][0] = $artcore->config['memcache'];
+			unset($artcore->config['memcache']['host']);
+			unset($artcore->config['memcache']['port']);
+		}
+
+		foreach($artcore->config['memcache'] as $memcache)
+		{
+			if(!$memcache['host'])
+			{
+				$message = "Please configure the memcache settings before attempting to use this cache handler";
+				stderr($message, 'Configuration Error', 500, 'general');
+				die;
+			}
+
+			if(!isset($memcache['port']))
+			{
+				$memcache['port'] = "11211";
+			}
+
+			$this->memcache->addServer($memcache['host'], $memcache['port']);
+
+			if(!$this->memcache)
+			{
+				$message = "Unable to connect to the memcache server on {$memcache['memcache_host']}:{$memcache['memcache_port']}. Are you sure it is running?";
+				stderr($message, 'Configuration Error', 500, 'general');
+				die;
+			}
+		}
+
+		// Set a unique identifier for all queries in case other forums are using the same memcache server
+		$this->unique_id = md5(TSDIR);
+
+		return true;
+	}
+
+	/**
+	 * Retrieve an item from the cache.
+	 *
+	 * @param string $name The name of the cache
+	 * @return mixed Cache data if successful, false if failure
+	 */
+	function fetch($name)
+	{
+		$data = $this->memcache->get($this->unique_id."_".$name);
+
+		if($data === false)
+		{
+			return false;
+		}
+		else
+		{
+			return $data;
+		}
+	}
+
+	/**
+	 * Write an item to the cache.
+	 *
+	 * @param string $name The name of the cache
+	 * @param mixed $contents The data to write to the cache item
+	 * @return boolean True on success, false on failure
+	 */
+	function put($name, $contents)
+	{
+		return $this->memcache->set($this->unique_id."_".$name, $contents);
+	}
+
+	/**
+	 * Delete a cache
+	 *
+	 * @param string $name The name of the cache
+	 * @return boolean True on success, false on failure
+	 */
+	function delete($name)
+	{
+		return $this->memcache->delete($this->unique_id."_".$name);
+	}
+
+	/**
+	 * Disconnect from the cache
+	 */
+	function disconnect()
+	{
+		@$this->memcache->close();
+	}
+
+	/**
+	 * @param string $name
+	 *
+	 * @return string
+	 */
+	function size_of($name='')
+	{
+		global $lang;
+
+		return $lang->na;
+	}
+}
+

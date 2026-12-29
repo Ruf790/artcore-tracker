@@ -1,0 +1,1161 @@
+<?php
+
+declare(strict_types=1);
+
+if (!defined('APP_INITIALIZED')) {
+    exit('<font face="verdana" size="2" color="darkred"><b>Error!</b> Direct initialization of this file is not allowed.</font>');
+}
+
+
+function my_hash_equals(string $known_string, string $user_string): bool
+{
+    return hash_equals($known_string, $user_string);
+}
+
+
+// ── check_forum_password ──────────────────────────────────────────────────────
+function check_forum_password(int|string $fid, int|string $pid = 0, bool $return = false): bool
+{
+    global $artcore, $lang, $forum_cache, $BASEURL, $SITENAME;
+
+    $showform = true;
+
+    if (!is_array($forum_cache)) {
+        $forum_cache = cache_forums();
+        if (!$forum_cache) {
+            return false;
+        }
+    }
+
+    if (isset($forum_cache[$fid]['parentlist'])) {
+        $parents = explode(',', $forum_cache[$fid]['parentlist']);
+        rsort($parents);
+
+        foreach ($parents as $parent_id) {
+            $parent_id = (int)$parent_id;
+            if ($parent_id == $fid || $parent_id == $pid) {
+                continue;
+            }
+            if (($forum_cache[$parent_id]['password'] ?? '') !== '') {
+                check_forum_password($parent_id, $fid);
+            }
+        }
+    }
+
+    if (($forum_cache[$fid]['password'] ?? '') !== '') {
+        if (isset($artcore->input['pwverify']) && $pid == 0) {
+            if (my_hash_equals($forum_cache[$fid]['password'], $artcore->get_input('pwverify'))) {
+                my_setcookie("forumpass[{$fid}]", md5($artcore->user['id'] . $artcore->get_input('pwverify')), null, true);
+                $showform = false;
+            } else {
+                
+				
+				$pwnote = ''.$lang->global['wrong_forum_password'].'';
+                
+				
+				$showform = true;
+            }
+        } else {
+            $showform = !forum_password_validated($forum_cache[$fid]);
+        }
+    } else {
+        $showform = false;
+    }
+
+    if ($return) {
+        return $showform;
+    }
+
+    if ($showform) {
+        if ($pid) {
+            header("Location: {$BASEURL}/" . get_forum_link($fid));
+        } else {
+            // REQUEST_URI экранируется один раз - при выводе в action формы ниже
+            
+			
+			
+			
+$pwform = '
+<link rel="stylesheet" href="'.$BASEURL.'/include/templates/default/style/pw-modal.css">
+<div class="pw-overlay">
+    <form action="' . htmlspecialchars($_SERVER['REQUEST_URI'], ENT_QUOTES, 'UTF-8') . '" method="post">
+        <div class="pw-card">
+            <div class="pw-top-bar"></div>
+            <div class="pw-header">
+                <div class="pw-icon"><i class="bi bi-shield-lock-fill"></i></div>
+                <div>
+                    <p class="pw-title">' . $lang->global['password_required'] . '</p>
+                    <p class="pw-sub">' . htmlspecialchars((string)($SITENAME ?? ''), ENT_QUOTES, 'UTF-8') . '</p>
+                </div>
+            </div>
+            <div class="pw-body">
+                <label class="pw-label" for="pwverify">' . $lang->global['enter_password_below'] . '</label>
+                <span class="pw-note">' . $lang->global['forum_password_note'] . '</span>
+                <div class="pw-input-wrap">
+                    <input type="password" name="pwverify" id="pwverify" placeholder="••••••••" autocomplete="current-password">
+                    <button type="button" class="pw-toggle" onclick="
+                        var i=document.getElementById(\'pwverify\');
+                        var ic=this.querySelector(\'i\');
+                        i.type=i.type===\'password\'?\'text\':\'password\';
+                        ic.className=i.type===\'password\'?\'bi bi-eye\':\'bi bi-eye-slash\';
+                    "><i class="bi bi-eye"></i></button>
+                </div>
+                ' . (!empty($pwnote) ? '<div class="pw-error"><i class="bi bi-exclamation-circle-fill"></i> ' . $pwnote . '</div>' : '') . '
+            </div>
+            <div class="pw-footer">
+                <button type="submit" name="submit" class="pw-btn">
+                    <i class="bi bi-key-fill"></i>
+                    ' . $lang->global['verify_forum_password'] . '
+                </button>
+            </div>
+        </div>
+    </form>
+</div>';
+			
+			
+			
+			
+			
+			
+			
+			
+			
+			
+            stdhead();
+            build_breadcrumb();
+            echo $pwform;
+            stdfoot();
+        }
+        exit;
+    }
+
+    return false;
+}
+
+// ── forum_password_validated ──────────────────────────────────────────────────
+function forum_password_validated(array $forum, bool $ignore_empty = false, bool $check_parents = false): bool
+{
+    global $artcore, $forum_cache;
+
+    // Форума нет в кеше - доступ закрыт (не считать его форумом без пароля)
+    if (!isset($forum['fid'], $forum['password'])) {
+        return false;
+    }
+
+    if ($check_parents && isset($forum['parentlist'])) {
+        if (!is_array($forum_cache)) {
+            $forum_cache = cache_forums();
+            if (!$forum_cache) {
+                return false;
+            }
+        }
+
+        $parents = explode(',', $forum['parentlist']);
+        rsort($parents);
+
+        foreach ($parents as $parent_id) {
+            $parent_id = (int)$parent_id;
+            if ($parent_id !== (int)$forum['fid'] && !forum_password_validated($forum_cache[$parent_id] ?? [], true)) {
+                return false;
+            }
+        }
+    }
+
+    return ($ignore_empty && $forum['password'] === '') || (
+        isset($artcore->cookies['forumpass'][$forum['fid']]) &&
+        my_hash_equals(
+            md5($artcore->user['id'] . $forum['password']),
+            $artcore->cookies['forumpass'][$forum['fid']]
+        )
+    );
+}
+
+// ── forum_permissions ─────────────────────────────────────────────────────────
+
+if (!function_exists('forum_permissions')) {
+    function forum_permissions(int|string|null $fid = 0, int|string|null $uid = 0, int|string|null $gid = 0): array|bool
+    {
+        global $db, $cache, $groupscache, $forum_cache, $fpermcache, $artcore,
+               $cached_forum_permissions_permissions, $cached_forum_permissions;
+
+        // ----------------------------
+        // 🔒 SAFE INIT (CRITICAL FIX)
+        // ----------------------------
+
+        $fid = (int)($fid ?? 0);
+        $uid = (int)($uid ?? 0);
+        // gid - строка с ID группы ('8'); fetch_forum_permissions() ждёт string,
+        // и под strict_types переданный int дал бы TypeError
+        $gid = (string)($gid ?? '');
+
+        if (!is_array($cached_forum_permissions_permissions)) {
+            $cached_forum_permissions_permissions = [];
+        }
+
+        if (!is_array($cached_forum_permissions)) {
+            $cached_forum_permissions = [];
+        }
+
+        // fallback uid
+        if ($uid === 0) {
+            $uid = (int)($artcore->user['id'] ?? 0);
+        }
+
+        // ----------------------------
+        // 🔒 BUILD GROUP IDS (SAFE)
+        // ----------------------------
+
+        $groupperms = [];
+
+        if (empty($gid)) {
+
+            // CASE 1: different user
+            if ($uid !== 0 && $uid !== (int)($artcore->user['id'] ?? 0)) {
+
+                $user = get_user($uid);
+
+                $gid = (string)max(1, (int)($user['usergroup'] ?? 1));
+
+                $groupperms = usergroup_permissions($gid);
+
+            } else {
+
+                // CASE 2: current user
+                $gid = (string)max(1, (int)($artcore->user['usergroup'] ?? 1));
+
+                $groupperms = is_array($artcore->usergroup)
+                    ? $artcore->usergroup
+                    : usergroup_permissions($gid);
+            }
+
+        } else {
+            $groupperms = usergroup_permissions($gid);
+        }
+
+        // ----------------------------
+        // 🔒 FORUM CACHE SAFE LOAD
+        // ----------------------------
+
+        if (!is_array($forum_cache)) {
+            $forum_cache = cache_forums();
+        }
+
+
+        // ----------------------------
+        // 🔒 FORUM PERMISSION CACHE
+        // ----------------------------
+
+        if (!is_array($fpermcache)) {
+            $fpermcache = $cache->read('forumpermissions');
+        }
+
+
+
+        // ----------------------------
+        // 🔥 RETURN SINGLE FORUM
+        // ----------------------------
+
+        if ($fid) {
+
+            if (!isset($cached_forum_permissions_permissions[$gid][$fid])) {
+
+                $cached_forum_permissions_permissions[$gid][$fid] =
+                    fetch_forum_permissions((int)$fid, $gid, $groupperms);
+            }
+
+            return $cached_forum_permissions_permissions[$gid][$fid];
+        }
+
+        // ----------------------------
+        // 🔥 RETURN ALL FORUMS
+        // ----------------------------
+
+        if (empty($cached_forum_permissions[$gid])) {
+
+            foreach ($forum_cache as $forum) {
+
+                if (!isset($forum['fid'])) {
+                    continue;
+                }
+
+                $cached_forum_permissions[$gid][$forum['fid']] =
+                    fetch_forum_permissions((int)$forum['fid'], $gid, $groupperms);
+            }
+        }
+
+        return $cached_forum_permissions[$gid] ?? [];
+    }
+}
+
+
+
+// ── fetch_forum_permissions ───────────────────────────────────────────────────
+if (!function_exists('fetch_forum_permissions')) {
+    function fetch_forum_permissions(int $fid, string $gid, array $groupperms): array
+    {
+        global $groupscache, $forum_cache, $fpermcache, $artcore;
+
+        $groups                 = array_filter(explode(',', $gid));
+        $current_permissions    = [];
+        $only_view_own_threads  = 1;
+        $only_reply_own_threads = 1;
+
+        if (empty($fpermcache[$fid])) {
+            return $groupperms;
+        }
+
+        foreach ($groups as $group_id) {
+            $group_id = trim($group_id);
+
+            $level_permissions = match(true) {
+                !empty($fpermcache[$fid][$group_id])  => $fpermcache[$fid][$group_id],
+                !empty($groupscache[$group_id])        => $groupscache[$group_id],
+                default                                => null,
+            };
+
+            if ($level_permissions === null) {
+                continue;
+            }
+
+            foreach ($level_permissions as $permission => $access) {
+                if (
+                    empty($current_permissions[$permission]) ||
+                    $access >= $current_permissions[$permission] ||
+                    ($access === 'yes' && $current_permissions[$permission] === 'no')
+                ) {
+                    $current_permissions[$permission] = $access;
+                }
+            }
+
+            if (!empty($level_permissions['canview']) && empty($level_permissions['canonlyviewownthreads'])) {
+                $only_view_own_threads = 0;
+            }
+
+            if (!empty($level_permissions['canpostreplys']) && empty($level_permissions['canonlyreplyownthreads'])) {
+                $only_reply_own_threads = 0;
+            }
+        }
+
+        if (empty($current_permissions)) {
+            $current_permissions = $groupperms;
+        }
+
+        $current_permissions['canonlyviewownthreads']  = ($only_view_own_threads  && isset($current_permissions['canonlyviewownthreads']))  ? 1 : 0;
+        $current_permissions['canonlyreplyownthreads'] = ($only_reply_own_threads && isset($current_permissions['canonlyreplyownthreads'])) ? 1 : 0;
+
+        return $current_permissions;
+    }
+}
+
+
+
+
+// ── build_highlight_array ─────────────────────────────────────────────────────
+function build_highlight_array_sort(string $a, string $b): int
+{
+    return strlen($b) - strlen($a);
+}
+
+function build_highlight_array(array|string $terms): array
+{
+    $minsearchword = 3;
+
+    if (is_array($terms)) {
+        $terms = implode(' ', $terms);
+    }
+
+    $terms = str_replace(['(', ')', '+', '-', '~'], '', $terms);
+    $words = [];
+
+    if (str_contains($terms, '"')) {
+        $inquote = false;
+        foreach (explode('"', $terms) as $phrase) {
+            $phrase = htmlspecialchars_uni($phrase);
+            if ($phrase === '') {
+                $inquote = !$inquote;
+                continue;
+            }
+
+            if ($inquote) {
+                $words[] = trim($phrase);
+            } else {
+                foreach (preg_split('#\s{1,}#', $phrase, -1, PREG_SPLIT_NO_EMPTY) as $word) {
+                    if (strlen($word) >= $minsearchword) {
+                        $words[] = trim($word);
+                    }
+                }
+            }
+            $inquote = !$inquote;
+        }
+    } else {
+        $terms = htmlspecialchars_uni($terms);
+        foreach (preg_split('#\s{1,}#', $terms, -1, PREG_SPLIT_NO_EMPTY) as $word) {
+            if (strlen($word) >= $minsearchword) {
+                $words[] = trim($word);
+            }
+        }
+    }
+
+    usort($words, 'build_highlight_array_sort');
+
+    $highlight_cache = [];
+    $skip = ['', 'or', 'not', 'and'];
+
+    foreach ($words as $word) {
+        $word = trim(my_strtolower($word));
+        if (in_array($word, $skip, true)) {
+            continue;
+        }
+        $find = '/(?<!&|&#)\b([[:alnum:]]*)('. preg_quote($word, '/') .')(?![^<>]*?>)/ui';
+        $highlight_cache[$find] = '$1<span class="highlight" style="padding-left:0;padding-right:0;">$2</span>';
+    }
+
+    return $highlight_cache;
+}
+
+// ── get_child_list ────────────────────────────────────────────────────────────
+function get_child_list(int $fid): array
+{
+    static $forums_by_parent;
+
+    $forums = [];
+
+    if (!is_array($forums_by_parent)) {
+        foreach (cache_forums() as $forum) {
+            if ($forum['active'] != 0) {
+                $forums_by_parent[$forum['pid']][$forum['fid']] = $forum;
+            }
+        }
+    }
+
+    if (!isset($forums_by_parent[$fid])) {
+        return $forums;
+    }
+
+    foreach ($forums_by_parent[$fid] as $forum) {
+        $forums[] = (int)$forum['fid'];
+        $children = get_child_list((int)$forum['fid']);
+        if (!empty($children)) {
+            $forums = array_merge($forums, $children);
+        }
+    }
+
+    return $forums;
+}
+
+
+/** Moderator action → sitelog (one row per tid, like the old moderatorlog) */
+if (!function_exists('sitelog_moderator_action')) {   // функции в function_exists() есть и в admin (adminfunctions, management, modcp, recount_rebuild)
+    function sitelog_moderator_action(array $data, string $action = ''): void
+    {
+        global $db, $artcore;
+    
+
+        $fid  = (int)($data['fid'] ?? 0);     unset($data['fid']);
+        $tid  = (int)($data['tid'] ?? 0);     unset($data['tid']);
+        $pid  = (int)($data['pid'] ?? 0);     unset($data['pid']);
+        $tids = (array)($data['tids'] ?? []); unset($data['tids']);
+
+        $uid  = (int)($artcore->user['id'] ?? 0);
+        $ip   = my_inet_pton(get_ip());
+        $ser  = my_serialize($data);
+
+        $rows = [];
+        $params = [];
+        foreach ($tids ?: [$tid] as $t) {
+            $rows[] = '(?,?,?,?,?,?,?,?,?,?)';
+            array_push($params, TIMENOW, $uid, $ip, $action, 'moderator', 0, $fid, (int)$t, $pid, $ser);
+        }
+        $db->sql_query_prepared(
+            "INSERT INTO sitelog (`added`,`uid`,`ipaddress`,`txt`,`category`,`level`,`fid`,`tid`,`pid`,`data`) VALUES " . implode(',', $rows),
+            $params
+        );
+    }
+}
+
+
+// ── log_moderator_action ──────────────────────────────────────────────────────
+if (!function_exists('log_moderator_action')) {
+    function log_moderator_action(array $data, string $action = ''): void
+    {
+        sitelog_moderator_action($data, $action);   // include/functions.php
+    }
+}
+
+
+
+// ── get_inactive_forums ───────────────────────────────────────────────────────
+function get_inactive_forums(): string
+{
+    global $forum_cache, $cache;
+
+    if (!$forum_cache) {
+        cache_forums();
+    }
+
+    $inactive = [];
+
+    foreach ($forum_cache as $fid => $forum) {
+        if ($forum['active'] == 0) {
+            $inactive[] = $fid;
+            foreach ($forum_cache as $fid1 => $forum1) {
+                if (
+                    str_contains(',' . $forum1['parentlist'] . ',', ',' . $fid . ',') &&
+                    !in_array($fid1, $inactive, true)
+                ) {
+                    $inactive[] = $fid1;
+                }
+            }
+        }
+    }
+
+    return implode(',', $inactive);
+}
+
+// ── get_unviewable_forums ─────────────────────────────────────────────────────
+function get_unviewable_forums(bool $only_readable_threads = false): string
+{
+    global $forum_cache, $permissioncache, $artcore;
+
+    if (!is_array($forum_cache)) {
+        cache_forums();
+    }
+
+    if (!is_array($permissioncache)) {
+        $permissioncache = forum_permissions();
+    }
+
+    $unviewable = [];
+
+    foreach ($forum_cache as $fid => $forum) {
+        $perms = $permissioncache[$forum['fid']] ?? $artcore->usergroup;
+
+        $pwverified = forum_password_validated($forum, true);
+
+        if ($pwverified) {
+            foreach (explode(',', $forum['parentlist']) as $parent) {
+                if (!forum_password_validated($forum_cache[(int)$parent] ?? [], true)) {
+                    $pwverified = false;
+                    break;
+                }
+            }
+        }
+
+        if (
+            empty($perms['canview']) ||
+            !$pwverified ||
+            ($only_readable_threads && empty($perms['canviewthreads']))
+        ) {
+            $unviewable[] = $forum['fid'];
+        }
+    }
+
+    return implode(',', $unviewable);
+}
+
+// ── get_attachment_icon ───────────────────────────────────────────────────────
+if (!function_exists('get_attachment_icon')) {
+    function get_attachment_icon(string $ext): string
+    {
+        global $cache, $attachtypes;
+
+        if (!$attachtypes) {
+            $attachtypes = $cache->read('attachtypes');
+        }
+
+        $ext  = my_strtolower($ext);
+        $name = htmlspecialchars_uni($attachtypes[$ext]['name'] ?? $ext);
+
+        if (!empty($attachtypes[$ext]['icon'])) {
+            $icon = trim($attachtypes[$ext]['icon']);
+
+            if (str_starts_with($icon, '<')) {
+                if (!str_contains($icon, 'title=')) {
+                    $pos  = strpos($icon, '>');
+                    $icon = $pos !== false
+                        ? substr($icon, 0, $pos) . " title=\"{$name}\">" . substr($icon, $pos + 1)
+                        : $icon;
+                }
+                if (!str_contains($icon, 'font-size:')) {
+                    if (str_contains($icon, 'style=')) {
+                        $icon = str_replace('style="', 'style="font-size:16px; ', $icon);
+                    } else {
+                        $pos  = strpos($icon, '>');
+                        $icon = $pos !== false
+                            ? substr($icon, 0, $pos) . ' style="font-size:16px;">' . substr($icon, $pos + 1)
+                            : $icon;
+                    }
+                }
+                return $icon;
+            }
+        }
+
+        return "<i class=\"fas fa-file\" title=\"{$name}\" style=\"font-size:16px;color:#ccc;\"></i>";
+    }
+}
+
+// ── signed ────────────────────────────────────────────────────────────────────
+function signed(int $int): string
+{
+    return $int < 0 ? (string)$int : "+{$int}";
+}
+
+
+// ── get_announcement_link ─────────────────────────────────────────────────────
+if (!function_exists('get_announcement_link')) {
+    function get_announcement_link(int $aid = 0): string
+    {
+        return htmlspecialchars_uni(str_replace('{aid}', (string)$aid, ANNOUNCEMENT_URL));
+    }
+}
+
+
+// ── get_forum ─────────────────────────────────────────────────────────────────
+if (!function_exists('get_forum')) {
+    function get_forum(int|string $fid, bool $active_override = false): array|false
+    {
+        global $cache;
+        static $forum_cache;
+
+        if (!isset($forum_cache) || !is_array($forum_cache)) {
+            $forum_cache = $cache->read('forums');
+        }
+
+        if (empty($forum_cache[$fid])) {
+            return false;
+        }
+
+        if (!$active_override) {
+            foreach (explode(',', $forum_cache[$fid]['parentlist']) as $parent) {
+                if (($forum_cache[(int)$parent]['active'] ?? 1) == 0) {
+                    return false;
+                }
+            }
+        }
+
+        return $forum_cache[$fid];
+    }
+}
+
+// ── update_thread_data ────────────────────────────────────────────────────────
+if (!function_exists('update_thread_data')) {
+    function update_thread_data(int $tid): void
+    {
+        global $db;
+
+        $thread = get_thread($tid);
+
+        if ($thread && str_starts_with((string)$thread['closed'], 'moved|')) {
+            return;
+        }
+
+        $last_query = $db->sql_query_prepared("
+            SELECT u.id, u.username, p.username AS postusername, p.dateline
+            FROM posts p LEFT JOIN users u ON u.id = p.uid
+            WHERE p.tid = ? AND p.visible = '1'
+            ORDER BY p.dateline DESC, p.pid DESC LIMIT 1
+        ", [$tid]);
+        $last = $last_query ? $db->fetch_array($last_query) : null;
+
+        $first_query = $db->sql_query_prepared("
+            SELECT u.id, u.username, p.pid, p.username AS postusername, p.dateline
+            FROM posts p LEFT JOIN users u ON u.id = p.uid
+            WHERE p.tid = ?
+            ORDER BY p.dateline ASC, p.pid ASC LIMIT 1
+        ", [$tid]);
+        $first = $first_query ? $db->fetch_array($first_query) : null;
+
+        // В теме нет ни одного поста
+        if (!$first) {
+            return;
+        }
+
+        // Видимых постов нет - берём данные первого поста
+        $last = $last ?: $first;
+
+        $first['username'] = $first['username'] ?: $first['postusername'];
+        $last['username']  = $last['username']  ?: $last['postusername'];
+
+        $db->sql_query_prepared("
+            UPDATE threads
+            SET firstpost = ?, username = ?, uid = ?, dateline = ?,
+                lastpost = ?, lastposter = ?, lastposteruid = ?
+            WHERE tid = ?
+        ", [
+            (int)$first['pid'],
+            $first['username'],
+            (int)$first['id'],
+            (int)$first['dateline'],
+            (int)$last['dateline'],
+            $last['username'],
+            (int)$last['id'],
+            $tid,
+        ]);
+    }
+}
+
+// ── update_first_post ─────────────────────────────────────────────────────────
+function update_first_post(int $tid): void
+{
+    global $db;
+
+    $first_query = $db->sql_query_prepared("
+        SELECT u.id, u.username, p.pid, p.username AS postusername, p.dateline
+        FROM posts p LEFT JOIN users u ON u.id = p.uid
+        WHERE p.tid = ?
+        ORDER BY p.dateline ASC, p.pid ASC LIMIT 1
+    ", [$tid]);
+    $first = $first_query ? $db->fetch_array($first_query) : null;
+
+    if (!$first) {
+        return;
+    }
+
+    $db->sql_query_prepared("
+        UPDATE threads
+        SET firstpost = ?, username = ?, uid = ?, dateline = ?
+        WHERE tid = ?
+    ", [
+        (int)$first['pid'],
+        $first['username'] ?: $first['postusername'],
+        (int)$first['id'],
+        (int)$first['dateline'],
+        $tid,
+    ]);
+}
+
+// ── update_user_counters ──────────────────────────────────────────────────────
+if (!function_exists('update_user_counters')) {
+    function update_user_counters(int|string $uid, array $changes = []): void
+    {
+        global $db;
+
+        $uid = (int)$uid;
+    
+    	$counters = ['postnum', 'threadnum'];
+        $query    = $db->sql_query_prepared(
+            "SELECT " . implode(',', $counters) . " FROM users WHERE id = ?",
+            [$uid]
+        );
+        $user = $query ? $db->fetch_array($query) : null;
+
+        if (!$user) {
+            return;
+        }
+
+        $update = [];
+
+        foreach ($counters as $counter) {
+            if (!array_key_exists($counter, $changes)) {
+                continue;
+            }
+
+            $val = $changes[$counter];
+
+            if (str_starts_with((string)$val, '+-')) {
+                $val = substr((string)$val, 1);
+            }
+
+            $new = str_starts_with((string)$val, '+') || str_starts_with((string)$val, '-')
+                ? $user[$counter] + (int)$val
+                : (int)$val;
+
+            $update[$counter] = max(0, $new);
+        }
+
+        if (!empty($update)) {
+            // Имена колонок берутся только из фиксированного списка $counters выше — не из ввода
+            $set      = implode(', ', array_map(fn($c) => "`{$c}` = ?", array_keys($update)));
+            $params   = array_values($update);
+            $params[] = $uid;
+
+            $db->sql_query_prepared("UPDATE users SET {$set} WHERE id = ?", $params);
+        }
+    }
+}
+
+// ── update_last_post ──────────────────────────────────────────────────────────
+function update_last_post(int $tid): bool
+{
+    global $db;
+
+    $last_query = $db->sql_query_prepared("
+        SELECT u.id, u.username, p.username AS postusername, p.dateline
+        FROM posts p LEFT JOIN users u ON u.id = p.uid
+        WHERE p.tid = ? AND p.visible = '1'
+        ORDER BY p.dateline DESC, p.pid DESC LIMIT 1
+    ", [$tid]);
+    $last = $last_query ? $db->fetch_array($last_query) : null;
+
+    // Видимых постов нет - берём данные первого поста (как в update_thread_data)
+    if (!$last) {
+        $first_query = $db->sql_query_prepared("
+            SELECT u.id, u.username, p.username AS postusername, p.dateline
+            FROM posts p LEFT JOIN users u ON u.id = p.uid
+            WHERE p.tid = ?
+            ORDER BY p.dateline ASC, p.pid ASC LIMIT 1
+        ", [$tid]);
+        $last = $first_query ? $db->fetch_array($first_query) : null;
+    }
+
+    if (!$last) {
+        return false;
+    }
+
+    $last['username'] = $last['username'] ?: $last['postusername'];
+
+    $db->sql_query_prepared("
+        UPDATE threads
+        SET lastpost = ?, lastposter = ?, lastposteruid = ?
+        WHERE tid = ?
+    ", [
+        (int)$last['dateline'],
+        $last['username'],
+        (int)$last['id'],
+        $tid,
+    ]);
+
+    return true;
+}
+
+// ── update_thread_counters ────────────────────────────────────────────────────
+if (!function_exists('update_thread_counters')) {
+    function update_thread_counters(int $tid, array $changes = []): void
+    {
+        global $db;
+
+        $counters = ['replies', 'unapprovedposts', 'attachmentcount'];
+        $query    = $db->sql_query_prepared(
+            "SELECT " . implode(',', $counters) . " FROM threads WHERE tid = ?",
+            [$tid]
+        );
+        $thread = $query ? $db->fetch_array($query) : null;
+
+        if (!$thread) {
+            return;
+        }
+
+        $update = [];
+
+        foreach ($counters as $counter) {
+            if (!array_key_exists($counter, $changes)) {
+                continue;
+            }
+
+            $val = $changes[$counter];
+
+            if (str_starts_with((string)$val, '+-')) {
+                $val = substr((string)$val, 1);
+            }
+
+            $new = str_starts_with((string)$val, '+') || str_starts_with((string)$val, '-')
+                ? $thread[$counter] + (int)$val
+                : (int)$val;
+
+            $update[$counter] = max(0, $new);
+        }
+
+        if (!empty($update)) {
+            $set      = implode(', ', array_map(fn($c) => "`{$c}` = ?", array_keys($update)));
+            $params   = array_values($update);
+            $params[] = $tid;
+
+            $db->sql_query_prepared("UPDATE threads SET {$set} WHERE tid = ?", $params);
+        }
+    }
+}
+
+// ── update_forum_counters ─────────────────────────────────────────────────────
+if (!function_exists('update_forum_counters')) {
+    function update_forum_counters(int|string $fid, array $changes = []): void
+    {
+        global $db;
+
+        $fid = (int)$fid;
+	
+    	$counters = ['threads', 'unapprovedthreads', 'posts', 'unapprovedposts'];
+        $query    = $db->sql_query_prepared(
+            "SELECT " . implode(',', $counters) . " FROM forums WHERE fid = ?",
+            [$fid]
+        );
+        $forum  = $query ? $db->fetch_array($query) : null;
+
+        if (!$forum) {
+            return;
+        }
+
+        $update = [];
+
+        foreach ($counters as $counter) {
+            if (!array_key_exists($counter, $changes)) {
+                continue;
+            }
+
+            $val = $changes[$counter];
+
+            if (str_starts_with((string)$val, '+-')) {
+                $val = substr((string)$val, 1);
+            }
+
+            $new = str_starts_with((string)$val, '+') || str_starts_with((string)$val, '-')
+                ? $forum[$counter] + (int)$val
+                : (int)$val;
+
+            $update[$counter] = max(0, $new);
+        }
+
+        if (!empty($update)) {
+            $set      = implode(', ', array_map(fn($c) => "`{$c}` = ?", array_keys($update)));
+            $params   = array_values($update);
+            $params[] = $fid;
+
+            $db->sql_query_prepared("UPDATE forums SET {$set} WHERE fid = ?", $params);
+        }
+
+        // Обновляем глобальную статистику
+        $stat_map = [
+            'threads'           => 'numthreads',
+            'unapprovedthreads' => 'numunapprovedthreads',
+            'posts'             => 'numposts',
+            'unapprovedposts'   => 'numunapprovedposts',
+        ];
+
+        $new_stats = [];
+        foreach ($stat_map as $counter => $stat) {
+            if (!isset($update[$counter])) {
+                continue;
+            }
+            $diff = $update[$counter] - $forum[$counter];
+            $new_stats[$stat] = ($diff >= 0 ? '+' : '') . $diff;
+        }
+
+        if (!empty($new_stats)) {
+            update_stats($new_stats);
+        }
+    }
+}
+
+// ── update_forum_lastpost ─────────────────────────────────────────────────────
+if (!function_exists('update_forum_lastpost')) {
+    function update_forum_lastpost(int $fid): void
+    {
+        global $db;
+
+        $query = $db->sql_query_prepared("
+            SELECT tid, lastpost, lastposter, lastposteruid, subject
+            FROM threads
+            WHERE fid = ? AND visible = '1' AND closed NOT LIKE 'moved|%'
+            ORDER BY lastpost DESC LIMIT 1
+        ", [$fid]);
+
+        if ($query && $db->num_rows($query) > 0) {
+            $last = $db->fetch_array($query);
+            $updated = [
+                'lastpost'        => (int)$last['lastpost'],
+                'lastposter'      => $last['lastposter'],
+                'lastposteruid'   => (int)$last['lastposteruid'],
+                'lastposttid'     => (int)$last['tid'],
+                'lastpostsubject' => $last['subject'],
+            ];
+        } else {
+            $updated = [
+                'lastpost' => 0, 'lastposter' => '', 'lastposteruid' => 0,
+                'lastposttid' => 0, 'lastpostsubject' => '',
+            ];
+        }
+
+        $set    = implode(', ', array_map(fn($c) => "`{$c}` = ?", array_keys($updated)));
+        $params = array_values($updated);
+        $params[] = $fid;
+
+        $db->sql_query_prepared("UPDATE forums SET {$set} WHERE fid = ?", $params);
+    }
+}
+
+// ── get_post_link ─────────────────────────────────────────────────────────────
+if (!function_exists('get_post_link')) {
+    function get_post_link(int|string $pid, int|string $tid = 0): string
+    {
+        $pid = (int)$pid;
+        $tid = (int)$tid;
+	
+    	if ($tid > 0) {
+            return htmlspecialchars_uni(
+                str_replace(['{tid}', '{pid}'], [$tid, $pid], THREAD_URL_POST)
+            );
+        }
+        return htmlspecialchars_uni(str_replace('{pid}', (string)$pid, POST_URL));
+    }
+}
+
+// ── get_forum_link ────────────────────────────────────────────────────────────
+if (!function_exists('get_forum_link')) {
+    function get_forum_link(int|string $fid, int|string $page = 0): string
+    {
+        $fid  = (int)$fid;
+        $page = (int)$page;
+	
+	
+    	if ($page > 0) {
+            return htmlspecialchars_uni(
+                str_replace(['{fid}', '{page}'], [$fid, $page], FORUM_URL_PAGED)
+            );
+        }
+        return htmlspecialchars_uni(str_replace('{fid}', (string)$fid, FORUM_URL));
+    }
+}
+
+// ── build_breadcrumb ──────────────────────────────────────────────────────────
+function build_breadcrumb(bool $show_title = true): void
+{
+    global $navbits, $BASEURL;
+    static $css_done = false;
+
+    if (!is_array($navbits) || !$navbits) {
+        return;
+    }
+
+    $navbits = array_values($navbits);
+    $last    = count($navbits) - 1;
+
+    $sep   = '<i class="fa-solid fa-angle-right st-crumbs__sep" aria-hidden="true"></i>';
+    $items = '';
+    foreach ($navbits as $i => $navbit) {
+        $name = (string)($navbit['name'] ?? '');
+        $url  = preg_replace('/&amp;page=1$/', '', str_replace('-page-1.html', '.html', (string)($navbit['url'] ?? '')));
+        $home = $i === 0 ? '<i class="fa-solid fa-house"></i>' : '';
+
+        if ($i === $last) {
+            if ($show_title) {
+                break;   // текущая страница — в заголовке ниже
+            }
+            $items .= '<li class="st-crumbs__item st-crumbs__item--current" aria-current="page">' . ($i > 0 ? $sep : '')
+                    . '<span class="st-crumbs__text" title="' . htmlspecialchars(strip_tags($name), ENT_QUOTES, 'UTF-8', false) . '">' . $home . $name . '</span></li>';
+            break;
+        }
+
+        $inner = $home . '<span class="st-crumbs__label">' . $name . '</span>';
+        $items .= '<li class="st-crumbs__item">' . ($i > 0 ? $sep : '')
+                . ($url !== '' ? '<a href="' . $url . '" title="' . htmlspecialchars(strip_tags($name), ENT_QUOTES, 'UTF-8', false) . '">' . $inner . '</a>' : '<span class="st-crumbs__text">' . $inner . '</span>')
+                . '</li>';
+    }
+
+    $css = '';
+    if (!$css_done) {
+        $css_done = true;
+        $css = '<link rel="stylesheet" href="' . htmlspecialchars((string)$BASEURL) . '/include/templates/default/style/breadcrumb.css?ver=11">';
+    }
+
+    $title = $show_title
+        ? '<h1 class="st-crumbs__title">' . ($navbits[$last]['name'] ?? '') . '</h1>'
+        : '';
+
+    echo $css . '
+    <div class="container-md st-crumbs">
+        <nav aria-label="breadcrumb"><ol class="st-crumbs__list">' . $items . '</ol></nav>
+        ' . $title . '
+    </div>';
+}
+
+
+
+
+
+
+
+
+// ── build_forum_breadcrumb ────────────────────────────────────────────────────
+function build_forum_breadcrumb(int|string $fid, array $multipage = []): int
+{
+    global $pforumcache, $forum_cache, $navbits;
+
+    $fid = (int)$fid;
+
+    if (!$pforumcache) {
+        if (!is_array($forum_cache)) {
+            cache_forums();
+        }
+        foreach ($forum_cache as $val) {
+            $pforumcache[$val['fid']][$val['pid']] = $val;
+        }
+    }
+
+    if (!is_array($pforumcache[$fid] ?? null)) {
+        return 1;
+    }
+
+    foreach ($pforumcache[$fid] as $forumnav) {
+        if ($fid !== (int)$forumnav['fid']) {
+            continue;
+        }
+
+        if (!empty($pforumcache[$forumnav['pid']])) {
+            build_forum_breadcrumb((int)$forumnav['pid']);
+        }
+
+        $navsize = count($navbits);
+        $navbits[$navsize]['name'] = preg_replace('#&(?!\#[0-9]+;)#si', '&amp;', $forumnav['name']);
+
+        if (!empty($multipage)) {
+            $navbits[$navsize]['url']       = get_forum_link((int)$forumnav['fid'], (int)$multipage['current_page']);
+            $navbits[$navsize]['multipage'] = array_merge($multipage, ['url' => str_replace('{fid}', (string)$forumnav['fid'], FORUM_URL_PAGED)]);
+        } else {
+            $navbits[$navsize]['url'] = get_forum_link((int)$forumnav['fid']);
+        }
+    }
+
+    return 1;
+}
+
+// ── get_thread_link ───────────────────────────────────────────────────────────
+if (!function_exists('get_thread_link')) {
+    function get_thread_link(int|string $tid, int|string $page = 0, string $action = ''): string
+    {
+        $tid  = (int)$tid;
+        $page = (int)$page;
+	
+    	$template = match(true) {
+            $page > 1 && $action !== '' => THREAD_URL_ACTION,
+            $page > 1                   => THREAD_URL_PAGED,
+            $action !== ''              => THREAD_URL_ACTION,
+            default                     => THREAD_URL,
+        };
+
+        $link = str_replace(['{tid}', '{page}', '{action}'], [$tid, $page, $action], $template);
+        return htmlspecialchars_uni($link);
+    }
+}
+
+
+
+// ── get_post ──────────────────────────────────────────────────────────────────
+if (!function_exists('get_post')) {
+    function get_post(int $pid): array|false
+    {
+        global $db;
+        static $post_cache;
+
+        if (isset($post_cache[$pid])) {
+            return $post_cache[$pid];
+        }
+
+        $query = $db->sql_query_prepared("SELECT * FROM posts WHERE pid = ?", [$pid]);
+        $post  = $query ? $db->fetch_array($query) : null;
+        $post_cache[$pid] = $post ?: false;
+
+        return $post_cache[$pid];
+    }
+}
+
+
+// ── add_breadcrumb ────────────────────────────────────────────────────────────
+function add_breadcrumb(string $name, string $url = ''): void
+{
+    global $navbits;
+
+    if (!is_array($navbits)) {
+        $navbits = [];
+    }
+
+    $navbits[] = ['name' => $name, 'url' => $url];
+}
