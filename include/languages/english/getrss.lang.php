@@ -30,6 +30,25 @@ $language['getrss'] = array
 	'lbl_showall'			=> 'Select All Categories (Include All Future Categories)',
 	'hint_showall'			=> 'Categories added to the tracker later will show up in the feed automatically.',
 
+	// ── Filters ──
+	'pane_filters'			=> 'Filters',
+	'hint_filters'			=> 'Optional. Empty fields filter nothing out.',
+	'lbl_words'				=> 'Name contains',
+	'hint_words'			=> 'Separate with spaces. All words must be there, part of a word is enough.',
+	'lbl_not_words'			=> 'Name does not contain',
+	'hint_not_words'		=> 'Separate with spaces. Whole words only: CAM will not remove Camera.',
+	'lbl_size'				=> 'Torrent size',
+	'lbl_from'				=> 'from',
+	'lbl_to'				=> 'to',
+	'lbl_gb'				=> 'GB',
+	'lbl_free'				=> 'Freeleech only',
+	'hint_free'				=> 'Torrents marked Free. A site-wide promotion does not count.',
+	'lbl_nonuke'			=> 'No nuked torrents',
+	'btn_edit_filters'		=> 'Edit',
+	'pane_preview'			=> 'Matching torrents now',
+	'hint_preview'			=> 'The latest of them:',
+	'hint_preview_empty'	=> 'Nothing matches yet. The feed fills up when such torrents appear, or loosen the filters.',
+
 	// ── Feed type ──
 	'pane_feedtype'			=> 'Feed Type',
 	'opt_feed_details'		=> 'Web Link',
@@ -45,6 +64,19 @@ $language['getrss'] = array
 	'err_timezone'			=> 'Please select a valid timezone.',
 	'err_showrows'			=> 'Please select number of rows to show.',
 	'btn_submit'			=> 'Generate RSS Link',
+
+	// ── Feed text (rss.php) ──
+	'rss_lang'			=> 'en',
+	'rss_title'			=> '{1}: new torrents',
+	'rss_desc'			=> 'Latest torrents on {1}',
+	'rss_name'			=> 'Name',
+	'rss_cat'			=> 'Category',
+	'rss_seed'			=> 'Seeders',
+	'rss_leech'			=> 'Leechers',
+	'rss_size'			=> 'Size',
+	'rss_snatched'			=> 'Snatched',
+	'rss_anon'			=> 'Anonymous',
+	'rss_nocat'			=> 'No category',
 
 	// ── Timezone options ──
 	'opt_tz_m12'			=> '(GMT -12:00) Eniwetok, Kwajalein',

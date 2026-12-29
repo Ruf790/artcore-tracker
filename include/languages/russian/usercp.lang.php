@@ -799,4 +799,13 @@ $language['usercp'] = array(
     'js_confirm_delete_draft'   => 'Удалить этот черновик? Это действие нельзя отменить.',
     'js_confirm_delete_drafts'  => 'Удалить выбранные черновики ({1})? Это действие нельзя отменить.',
 
+    'nav_passkey' => 'Passkey',
+    'hint_passkey_sub' => 'Личный ключ, по которому трекер узнаёт вас в торрент-клиенте',
+    'lbl_passkey_after' => 'После смены старый ключ сразу перестанет работать.',
+    'hint_passkey_after' => 'Раздачи в клиенте получат ошибку «неверный passkey», пока вы не скачаете .torrent файлы заново или не замените адрес трекера в клиенте. Ссылка на RSS тоже изменится.',
+    'lbl_passkey_now' => 'Ваш passkey',
+    'hint_passkey_now' => 'Никому его не показывайте: с ним можно качать от вашего имени.',
+    'btn_passkey_change' => 'Сменить passkey',
+    'js_confirm_passkey' => 'Сменить passkey? Старые .torrent файлы перестанут работать.',
+    'flash_passkey_changed' => 'Passkey изменён. Скачайте .torrent файлы заново.',
 );

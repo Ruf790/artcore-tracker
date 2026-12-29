@@ -268,6 +268,30 @@ function getTypeLabel(string $type): string
     };
 }
 
+/**
+ * Ссылка на карточку пользователя с уже открытой формой: $do = warn | ban.
+ * Наказание выдаётся только там, после кнопки «Сохранить» / «Забанить», тогда же закрывается жалоба.
+ */
+function rp_punish_url(int $uid, string $do, array $report, string $duration = ''): string
+{
+    global $BASEURL;
+
+    return $BASEURL . '/admin/edituser.php?' . http_build_query(array_filter([
+        'action' => 'edituser',
+        'userid' => $uid,
+        'do'     => $do,
+        'reason' => mb_substr(rp_punish_reason($report), 0, 200),
+        'time'   => $duration,
+        'report' => (int)$report['id'],   // закроется сама, когда наказание сохранят
+    ], static fn($v) => $v !== ''));
+}
+
+/** Причина словами и без номера жалобы: этот текст видит сам пользователь */
+function rp_punish_reason(array $report): string
+{
+    return get_report_reasons_map((string)$report['type'])[$report['reason']]['text'] ?? (string)$report['reason'];
+}
+
 /** "Torrent report" etc. — подзаголовок карточки жалобы */
 function getTypeReportLabel(string $type): string
 {
@@ -343,7 +367,7 @@ function renderStatusBadge(bool $resolved): string
 
 function rp_user_cell(int $id, ?string $name, string $tone, string $empty_label, string $empty_icon = 'fa-user-secret'): string
 {
-    global $lang;
+    global $lang, $BASEURL;
 
     if ($id <= 0) {
         return '<span class="rp-muted"><i class="fa-solid ' . $empty_icon . ' me-1"></i>' . rp_h($empty_label) . '</span>';
@@ -352,7 +376,7 @@ function rp_user_cell(int $id, ?string $name, string $tone, string $empty_label,
     $name    = ($name !== null && $name !== '') ? $name : ags_fmt($lang->reports['lbl_user_num'], $id);
     $initial = mb_strtoupper(mb_substr($name, 0, 1));
 
-    return '<a class="rp-user" href="user-' . $id . '.html" target="_blank" rel="noopener">'
+    return '<a class="rp-user" href="' . $BASEURL . '/' . get_profile_link($id) . '" target="_blank" rel="noopener">'
         . '<span class="rp-avatar rp-tone-' . $tone . '">' . rp_h($initial) . '</span>'
         . '<span class="rp-user-name">' . rp_h($name) . '</span></a>';
 }
@@ -659,25 +683,19 @@ function handleClearOld(): never
 
 function handleUserRedirect(array $report, string $kind, array $target): never
 {
-    global $lang;
-
     $uid = (int)($report['reported_user_id'] ?? 0);
 
     if ($uid <= 0) {
         sendResponse('no_user', false, $target);
     }
 
-    $url = $kind === 'warn'
-        ? 'warn.php?uid=' . $uid . '&reason=' . urlencode(ags_fmt($lang->reports['warn_reason'], (int)$report['id'], (string)$report['reason']))
-        : 'bans.php?action=add&uid=' . $uid;
-
-    header('Location: ' . $url);
+    header('Location: ' . rp_punish_url($uid, $kind, $report));
     exit;
 }
 
 function handleDeleteComment(int $report_id, array $report, array $target): never
 {
-    global $db, $kpscomment;
+    global $db;
 
     if ($report['type'] !== 'comment') {
         sendResponse('wrong_type', false, $target);
@@ -692,28 +710,11 @@ function handleDeleteComment(int $report_id, array $report, array $target): neve
         sendResponse('comment_not_found', false, $target);
     }
 
-    $torrent_id = (int)$comment_data['torrent'];
-    $user_id    = (int)$comment_data['user'];
+    require_once INC_PATH . '/functions_comment_delete.php';
 
-    // Удаляем вложенные файлы
-    $files = $db->simple_select('comment_files', '*', 'comment_id = ' . $comment_id);
-    while ($file = $db->fetch_array($files)) {
-        if (!empty($file['file_path']) && is_file($file['file_path'])) {
-            @unlink($file['file_path']);
-        }
-    }
-    $db->delete_query('comment_files', 'comment_id = ' . $comment_id);
-    $db->delete_query('comments', 'id = ' . $comment_id);
-
-    if ($torrent_id > 0 && $db->affected_rows() > 0) {
-        $db->sql_query_prepared('UPDATE torrents SET comments = IF(comments > 0, comments - 1, 0) WHERE id = ?', [$torrent_id]);
-        if ($user_id > 0) {
-            $db->sql_query_prepared('UPDATE users SET comms = IF(comms > 0, comms - 1, 0) WHERE id = ?', [$user_id]);
-        }
-    }
-
-    if (isset($kpscomment) && $user_id > 0) {
-        kps('-', $kpscomment, $user_id);
+    // Вместе с реакциями, вложениями, счётчиками и бонусом автора
+    if (!delete_comment_full($comment_id, (int)$comment_data['torrent'], 'Report #' . $report_id)) {
+        sendResponse('comment_not_found', false, $target);
     }
 
     markReportResolved($report_id);
@@ -1495,7 +1496,7 @@ function rp_item_url(array $report): ?string
         'torrent'   => !empty($report['torrent_name']) ? $BASEURL . '/' . get_torrent_link($id) : null,
         'comment'   => !empty($report['comment_torrent_id']) ? $BASEURL . '/' . get_comment_link($id, $report['comment_torrent_id']) . '#pid' . $id : null,
         'forumpost' => !empty($report['thread_db_id']) ? $BASEURL . '/' . get_post_link($id, $report['thread_db_id']) . '#pid' . $id : null,
-        'user'      => (int)$report['reported_user_id'] > 0 ? 'user-' . (int)$report['reported_user_id'] . '.html' : null,
+        'user'      => (int)$report['reported_user_id'] > 0 ? $BASEURL . '/' . get_profile_link((int)$report['reported_user_id']) : null,
         default     => null,
     };
 }
@@ -1534,7 +1535,7 @@ function renderReportDetails(array $report): string
 
     $ip_html = !empty($report['ip_address'])
         ? '<code class="rp-code">' . rp_h($report['ip_address']) . '</code> '
-          . rp_link_button($_this_script_ . '&action=iplookup&ip=' . urlencode((string)$report['ip_address']), $lang->reports['btn_lookup_ip'], 'fa-magnifying-glass-location', 'info', ['icon_only' => true])
+          . rp_link_button('index.php?act=ipsearch&ip=' . urlencode((string)$report['ip_address']), $lang->reports['btn_lookup_ip'], 'fa-magnifying-glass-location', 'info', ['icon_only' => true])
         : '<span class="rp-muted">' . rp_h($lang->reports['lbl_not_recorded']) . '</span>';
 
     ob_start(); ?>
@@ -1645,7 +1646,7 @@ function renderCommentContent(array $report, ?array $reason_data, ?string $comme
         ]) ?>
         <?php endif; ?>
         <?php if ((int)$report['reported_user_id'] > 0 && $severity === 'high'): ?>
-        <?= rp_link_button('warn.php?uid=' . (int)$report['reported_user_id'] . '&reason=' . urlencode($reason_data['text'] ?? ''), $lang->reports['btn_warn_author'], 'fa-triangle-exclamation', 'warning', ['blank' => true]) ?>
+        <?= rp_link_button(rp_punish_url((int)$report['reported_user_id'], 'warn', $report), $lang->reports['btn_warn_author'], 'fa-triangle-exclamation', 'warning', ['blank' => true]) ?>
         <?php endif; ?>
     </div>
     <?php return (string)ob_get_clean();
@@ -1687,9 +1688,9 @@ function renderForumPostDetails(array $report): string
                 <?= rp_fact('fa-user', $lang->reports['fact_author'], rp_user_cell((int)$post_data['author_id'], $post_data['author_name'] ?? null, 'danger', $lang->reports['lbl_unknown']), 'danger') ?>
                 <?= rp_fact('fa-calendar-day', $lang->reports['fact_posted'], my_datee('relative', $post_data['dateline']), 'secondary') ?>
                 <?= rp_fact('fa-folder-open', $lang->reports['fact_forum'],
-                    '<a href="forumdisplay.php?fid=' . (int)$post_data['forum_id'] . '" target="_blank" rel="noopener">' . rp_h($post_data['forum_name'] ?? $lang->reports['lbl_unknown_forum']) . '</a>', 'success') ?>
+                    '<a href="' . $BASEURL . '/forumdisplay.php?fid=' . (int)$post_data['forum_id'] . '" target="_blank" rel="noopener">' . rp_h($post_data['forum_name'] ?? $lang->reports['lbl_unknown_forum']) . '</a>', 'success') ?>
                 <?= rp_fact('fa-comments', $lang->reports['fact_thread'],
-                    '<a href="showthread.php?tid=' . (int)$post_data['thread_id'] . '" target="_blank" rel="noopener">' . rp_h($post_data['thread_subject'] ?? $lang->reports['lbl_unknown_thread']) . '</a>'
+                    '<a href="' . $BASEURL . '/showthread.php?tid=' . (int)$post_data['thread_id'] . '" target="_blank" rel="noopener">' . rp_h($post_data['thread_subject'] ?? $lang->reports['lbl_unknown_thread']) . '</a>'
                     . '<div class="rp-sub"><i class="fa-solid fa-eye me-1"></i>' . rp_h(ags_fmt($lang->reports['lbl_views'], number_format((int)($post_data['thread_views'] ?? 0)))) . '</div>', 'success') ?>
                 <?php if ($rule_data): ?>
                 <?= rp_fact('fa-scale-balanced', $lang->reports['fact_rule'],
@@ -1709,9 +1710,9 @@ function renderForumPostDetails(array $report): string
 
             <div class="rp-btnrow">
                 <?= rp_link_button($postlink, $lang->reports['btn_view_forum'], 'fa-arrow-up-right-from-square', 'primary', ['blank' => true]) ?>
-                <?= rp_link_button('editpost.php?pid=' . $pid, $lang->reports['btn_edit_post'], 'fa-pen-to-square', 'secondary', ['blank' => true]) ?>
+                <?= rp_link_button($BASEURL . '/editpost.php?pid=' . $pid, $lang->reports['btn_edit_post'], 'fa-pen-to-square', 'secondary', ['blank' => true]) ?>
                 <?php if ((int)$post_data['author_id'] > 0): ?>
-                <?= rp_link_button('warn.php?uid=' . (int)$post_data['author_id'], $lang->reports['btn_warn_author'], 'fa-triangle-exclamation', 'warning', [
+                <?= rp_link_button(rp_punish_url((int)$post_data['author_id'], 'warn', $report), $lang->reports['btn_warn_author'], 'fa-triangle-exclamation', 'warning', [
                     'blank' => true,
                     'confirm' => ['title' => $lang->reports['cnf_warn_author_title'], 'text' => $lang->reports['cnf_warn_new_tab'], 'btn' => $lang->reports['cnf_open_warn'], 'variant' => 'warning'],
                 ]) ?>
@@ -1908,13 +1909,13 @@ function renderUserReportDetails(array $report): string
 
             <h3 class="rp-section-title"><i class="fa-solid fa-shield-halved"></i><?= rp_h($lang->reports['sec_moderation']) ?></h3>
             <div class="rp-btnrow">
-                <?= rp_link_button('warn.php?uid=' . $user_id . '&reason=' . rawurlencode(ags_fmt($lang->reports['warn_reason'], $rid, (string)$report['reason'])), $lang->reports['btn_issue_warning'], 'fa-triangle-exclamation', 'warning', ['blank' => true]) ?>
+                <?= rp_link_button(rp_punish_url($user_id, 'warn', $report), $lang->reports['btn_issue_warning'], 'fa-triangle-exclamation', 'warning', ['blank' => true]) ?>
                 <?= rp_link_button('edituser.php?action=edituser&userid=' . $user_id, $lang->reports['btn_edit_user'], 'fa-user-pen', 'info', ['blank' => true]) ?>
-                <?= rp_link_button('staff.php?act=users&do=suspend&uid=' . $user_id, $lang->reports['btn_suspend'], 'fa-user-clock', 'danger', [
+                <?= rp_link_button(rp_punish_url($user_id, 'ban', $report, '7-0-0'), $lang->reports['btn_suspend'], 'fa-user-clock', 'danger', [
                     'blank' => true,
                     'confirm' => ['title' => ags_fmt($lang->reports['cnf_suspend_title'], $uname), 'text' => $lang->reports['cnf_suspend_new_tab'], 'btn' => $lang->reports['btn_continue'], 'variant' => 'danger'],
                 ]) ?>
-                <?= rp_link_button('bans.php?action=add&uid=' . $user_id, $lang->reports['btn_ban_user'], 'fa-ban', 'danger', [
+                <?= rp_link_button(rp_punish_url($user_id, 'ban', $report), $lang->reports['btn_ban_user'], 'fa-ban', 'danger', [
                     'solid' => true, 'blank' => true,
                     'confirm' => ['title' => ags_fmt($lang->reports['cnf_ban_user_title'], $uname), 'text' => $lang->reports['cnf_ban_new_tab'], 'btn' => $lang->reports['btn_continue'], 'variant' => 'danger'],
                 ]) ?>

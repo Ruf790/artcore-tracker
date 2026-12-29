@@ -20,14 +20,21 @@ function geturl(): string
     return rtrim((string)$BASEURL, '/');
 }
 
-function printrss(string $timezone, int $showrows, string $feedtype, string $categories): void
+/** Текст для XML: управляющие символы из описаний делали всю ленту нечитаемой */
+function rss_x(string $s): string
 {
-    global $SITENAME, $BASEURL, $SITEEMAIL, $charset, $parser_options, $parser;
+    return htmlspecialchars($s, ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE | ENT_DISALLOWED, 'UTF-8');
+}
+
+function printrss(string $timezone, int $showrows, string $feedtype, array $filters): void
+{
+    global $SITENAME, $BASEURL, $SITEEMAIL, $charset, $lang;
     
     $dreamerURL = geturl();
-    $locale = 'en-US';
-    $desc = 'Latest Torrents on ' . $SITENAME;
-    $title = $SITENAME . ' RSS Syndicator';
+    $L = $lang->getrss;
+    $locale = $L['rss_lang'];
+    $desc = sprintf($L['rss_desc'], $SITENAME);
+    $title = sprintf($L['rss_title'], $SITENAME);
     $copyright = 'Copyright © ' . date('Y') . ' ' . $SITENAME;
     $webmaster = $SITEEMAIL;
     $ttl = 20;
@@ -50,11 +57,11 @@ function printrss(string $timezone, int $showrows, string $feedtype, string $cat
     echo '  <channel>' . "\n";
     echo '    <title>' . htmlspecialchars($title, ENT_XML1 | ENT_QUOTES, $charset) . '</title>' . "\n";
     echo '    <link>' . htmlspecialchars($dreamerURL, ENT_XML1 | ENT_QUOTES, $charset) . '</link>' . "\n";
-    echo '    <description>' . htmlspecialchars($parser->parse_message($desc, $parser_options), ENT_XML1 | ENT_QUOTES, $charset) . '</description>' . "\n";
+    echo '    <description>' . rss_x($desc) . '</description>' . "\n";
     echo '    <language>' . htmlspecialchars($locale, ENT_XML1 | ENT_QUOTES, $charset) . '</language>' . "\n";
     
     // Image element
-    $imageUrl = '/images/rss_logo.png'; // Default image path
+    $imageUrl = '/pic/rss_logo.png';
     echo '    <image>' . "\n";
     echo '      <title>' . htmlspecialchars($title, ENT_XML1 | ENT_QUOTES, $charset) . '</title>' . "\n";
     echo '      <url>' . htmlspecialchars($dreamerURL . $imageUrl, ENT_XML1 | ENT_QUOTES, $charset) . '</url>' . "\n";
@@ -68,39 +75,23 @@ function printrss(string $timezone, int $showrows, string $feedtype, string $cat
     echo '    <webMaster>' . htmlspecialchars($webmaster, ENT_XML1 | ENT_QUOTES, $charset) . '</webMaster>' . "\n";
     echo '    <lastBuildDate>' . htmlspecialchars(rfc822(TIMENOW, $timezone), ENT_XML1 | ENT_QUOTES, $charset) . '</lastBuildDate>' . "\n";
     echo '    <ttl>' . (int)$ttl . '</ttl>' . "\n";
-    echo '    <generator>' . htmlspecialchars($SITENAME . ' RSS Syndicator', ENT_XML1 | ENT_QUOTES, $charset) . '</generator>' . "\n";
+    echo '    <generator>' . rss_x($SITENAME . ' RSS') . '</generator>' . "\n";
     
-    printitems($timezone, $showrows, $feedtype, $categories);
+    printitems($timezone, $showrows, $feedtype, $filters);
     
     echo '  </channel>' . "\n";
     echo '</rss>';
 }
 
-function printitems(string $timezone, int $showrows, string $feedtype, string $categories): void
+function printitems(string $timezone, int $showrows, string $feedtype, array $filters): void
 {
-    global $SITENAME, $BASEURL, $SITEEMAIL, $secret_key, $db, $parser_options, $parser;
+    global $SITENAME, $BASEURL, $SITEEMAIL, $secret_key, $db, $parser_options, $parser, $lang;
+
+    $L = $lang->getrss;
     
     $rowCount = 0;
     
-    // Build query based on categories
-    if ($categories === 'all') {
-        $whereClause = "visible='yes' AND banned='no'";
-    } else {
-        $cats = explode(',', $categories);
-        $validCats = [];
-        
-        foreach ($cats as $value) {
-            if (is_valid_id($value)) {
-                $validCats[] = (int)$value;
-            }
-        }
-        
-        if (!empty($validCats)) {
-            $whereClause = 'category IN (' . implode(', ', $validCats) . ") AND visible='yes' AND banned='no'";
-        } else {
-            $whereClause = "visible='yes' AND banned='no'";
-        }
-    }
+    [$whereClause, $whereParams] = rss_where($filters);
 
     $sql = "SELECT 
                 torrents.seeders, 
@@ -118,49 +109,56 @@ function printitems(string $timezone, int $showrows, string $feedtype, string $c
             FROM torrents 
             LEFT JOIN categories ON torrents.category = categories.id 
             WHERE $whereClause 
-            ORDER BY added DESC 
+            ORDER BY torrents.added DESC 
             LIMIT ?";
 
-    $getarticles = $db->sql_query_prepared($sql, [$showrows]);
+    $getarticles = $db->sql_query_prepared($sql, [...$whereParams, $showrows]);
     
     if ($getarticles && $db->num_rows($getarticles) > 0) {
         while (($article = $db->fetch_array($getarticles)) && $rowCount < $showrows) {
-            $name = htmlspecialchars(strip_tags($article['name'] ?? ''), ENT_XML1 | ENT_QUOTES, 'UTF-8');
+            $name = rss_x(strip_tags($article['name'] ?? ''));
             $parsedDescription = $parser->parse_message($article['descr'] ?? '', $parser_options);
             
-            $content = 'Name: ' . $name . 
-                      ' / Category: ' . ($article['cat_name'] ?? 'Unknown') . 
-                      ' / Seeders: ' . (int)($article['seeders'] ?? 0) . 
-                      ' / Leechers: ' . (int)($article['leechers'] ?? 0) . 
-                      ' / Size: ' . mksize($article['size'] ?? 0) . 
-                      ' / Snatched: ' . (int)($article['times_completed'] ?? 0) . ' x times' . 
+            $category = rss_x($article['cat_name'] ?? $L['rss_nocat']);
+
+            $content = $L['rss_name'] . ': ' . $name . 
+                      ' / ' . $L['rss_cat'] . ': ' . $category . 
+                      ' / ' . $L['rss_seed'] . ': ' . (int)($article['seeders'] ?? 0) . 
+                      ' / ' . $L['rss_leech'] . ': ' . (int)($article['leechers'] ?? 0) . 
+                      ' / ' . $L['rss_size'] . ': ' . mksize($article['size'] ?? 0) . 
+                      ' / ' . $L['rss_snatched'] . ': ' . (int)($article['times_completed'] ?? 0) . 
                       '<br /><br />' . $parsedDescription;
 
             // Здесь обычный «&»: экранируется один раз ниже, при выводе. С «&amp;» здесь ссылка в ленте была нерабочей
+            $page = $BASEURL . '/details.php?id=' . (int)($article['id'] ?? 0);
             if ($feedtype === 'details') {
-                $link = $BASEURL . '/details.php?id=' . (int)($article['id'] ?? 0);
+                $link = $page;
             } else {
                 $link = $BASEURL . '/download.php?type=rss&secret_key=' . $secret_key . '&id=' . (int)($article['id'] ?? 0);
             }
 
             // Handle anonymous owners
             if (($article['anonymous'] ?? '') === 'yes') {
-                $owner = 'Anonymous';
+                $owner = $L['rss_anon'];
             } else {
-                $owner = $BASEURL . '/userdetails.php?id=' . (int)($article['owner'] ?? 0);
+                $owner = $BASEURL . '/member.php?action=profile&id=' . (int)($article['owner'] ?? 0);
             }
 
-            $category = htmlspecialchars($article['cat_name'] ?? 'Unknown', ENT_XML1 | ENT_QUOTES, 'UTF-8');
             $added = rfc822((int)($article['added'] ?? TIMENOW), $timezone);
 
             echo '    <item>' . "\n";
             echo '      <title>' . $name . '</title>' . "\n";
-            echo '      <description>' . htmlspecialchars($content, ENT_XML1 | ENT_QUOTES, 'UTF-8') . '</description>' . "\n";
-            echo '      <link>' . htmlspecialchars($link, ENT_XML1 | ENT_QUOTES, 'UTF-8') . '</link>' . "\n";
-            echo '      <author>' . htmlspecialchars($owner, ENT_XML1 | ENT_QUOTES, 'UTF-8') . '</author>' . "\n";
+            echo '      <description>' . rss_x($content) . '</description>' . "\n";
+            echo '      <link>' . rss_x($link) . '</link>' . "\n";
+            if ($feedtype === 'download') {
+                // По enclosure торрент-клиенты берут .torrent и размер раздачи
+                echo '      <enclosure url="' . rss_x($link) . '" length="' . (int)($article['size'] ?? 0) . '" type="application/x-bittorrent" />' . "\n";
+            }
+            echo '      <author>' . rss_x($owner) . '</author>' . "\n";
             echo '      <category>' . $category . '</category>' . "\n";
             echo '      <pubDate>' . $added . '</pubDate>' . "\n";
-            echo '      <guid isPermaLink="true">' . htmlspecialchars($link, ENT_XML1 | ENT_QUOTES, 'UTF-8') . '</guid>' . "\n";
+            // Метка раздачи без passkey: иначе после его смены клиент считал бы всю ленту новой
+            echo '      <guid isPermaLink="true">' . rss_x($page) . '</guid>' . "\n";
             echo '    </item>' . "\n";
             
             $rowCount++;
@@ -171,6 +169,7 @@ function printitems(string $timezone, int $showrows, string $feedtype, string $c
 // Main execution
 require_once 'global.php';
 require_once INC_PATH . '/class_parser.php';
+require_once INC_PATH . '/functions_rss.php';
 
 $parser = new postParser();
 
@@ -182,10 +181,10 @@ $parser_options = [
     "allow_videocode" => 1,
 ];
 
-define('R_VERSION', 'v1.6');
+define('R_VERSION', 'v1.8');
 
 // Validate secret key
-$secret_key = $_GET['secret_key'] ?? '';
+$secret_key = rss_param($_GET, 'secret_key');
 if (empty($secret_key) || strlen($secret_key) !== 32 || !ctype_xdigit($secret_key)) {
     http_response_code(401);
     exit('Invalid RSS key');
@@ -206,17 +205,25 @@ if (($user_account['enabled'] ?? '') !== 'yes' || ($user_account['ustatus'] ?? '
 }
 
 // Get and validate parameters
-$categories = $_GET['categories'] ?? 'all';
+$filters  = rss_filters($_GET);
+
+// Язык подписей из ссылки; в старых ссылках его нет — тогда язык сайта по умолчанию
+$feed_lang = rss_param($_GET, 'lang');
+if ($feed_lang !== '' && $lang->language_exists($feed_lang)) {
+    $lang->set_language($feed_lang);
+}
+$lang->load('getrss');
+
 $feedtype = in_array($_GET['feedtype'] ?? '', ['details', 'download'], true) 
     ? $_GET['feedtype'] 
     : 'details';
     
-$timezone = $_GET['timezone'] ?? '1';
+$timezone = rss_param($_GET, 'timezone', '1');
 $allowed_showrows = ['5', '10', '20', '30', '40', '50'];
 $showrows = in_array($_GET['showrows'] ?? '', $allowed_showrows, true) 
     ? (int)$_GET['showrows'] 
     : 10;
 
 // Generate RSS
-printrss($timezone, $showrows, $feedtype, $categories);
+printrss($timezone, $showrows, $feedtype, $filters);
 ?>

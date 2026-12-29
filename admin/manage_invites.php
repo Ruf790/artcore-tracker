@@ -119,113 +119,6 @@ stdhead($lang->manage_invites['page_title']);
 echo '<link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/sweetalert2.min.css">' . "\n"
    . '<script src="' . $BASEURL . '/scripts/sweetalert2.min.js"></script>' . "\n";
 
-
-define('INVITE_EXPIRE_DAYS', 14);
-define('INVITE_CODE_LENGTH', 32);
-
-function generate_invite_code(): string
-{
-    return bin2hex(random_bytes(INVITE_CODE_LENGTH / 2));
-}
-
-function create_invite(int $inviter_id, string $email = '', string $note = ''): array|false
-{
-    global $db;
-
-    $user = get_user($inviter_id);
-    if (!$user || (int)$user['invites'] <= 0) {
-        return false;
-    }
-
-    $code       = generate_invite_code();
-    $created_at = TIMENOW;
-    $expires_at = $created_at + (INVITE_EXPIRE_DAYS * 86400);
-    $ip         = $_SERVER['REMOTE_ADDR'] ?? '';
-
-    $data = [
-        'code'       => $code,
-        'inviter_id' => $inviter_id,
-        'email'      => $email,
-        'status'     => 'pending',
-        'created_at' => $created_at,
-        'expires_at' => $expires_at,
-        'ip_created' => $ip,
-        'note'       => $note,
-    ];
-
-    $columns      = array_keys($data);
-    $placeholders = implode(',', array_fill(0, count($columns), '?'));
-    $db->sql_query_prepared(
-        "INSERT INTO invites (`" . implode('`,`', $columns) . "`) VALUES ({$placeholders})",
-        array_values($data)
-    );
-    $id = $db->insert_id();
-
-    if (!$id) return false;
-
-    $db->sql_query_prepared("UPDATE users SET invites = invites - 1 WHERE id = ? AND invites > 0", [$inviter_id]);
-
-    return array_merge(['id' => $id], $data);
-}
-
-function validate_invite(string $code): array|false
-{
-    global $db;
-
-    if (empty($code)) return false;
-
-    expire_old_invites();
-
-    $now  = TIMENOW;
-
-    $q = $db->sql_query_prepared("
-        SELECT i.*, u.username AS inviter_name
-        FROM invites i
-        LEFT JOIN users u ON i.inviter_id = u.id
-        WHERE i.code = ?
-          AND i.status = 'pending'
-          AND (i.expires_at IS NULL OR i.expires_at > ?)
-        LIMIT 1
-    ", [$code, $now]);
-
-    return ($q && $db->num_rows($q)) ? $db->fetch_array($q) : false;
-}
-
-function use_invite(string $code, int $new_user_id): bool
-{
-    global $db;
-
-    $now  = TIMENOW;
-    $ip   = $_SERVER['REMOTE_ADDR'] ?? '';
-
-    $db->sql_query_prepared("
-        UPDATE invites
-        SET status='used', invitee_id=?, used_at=?, ip_used=?
-        WHERE code=? AND status='pending'
-        LIMIT 1
-    ", [$new_user_id, $now, $ip, $code]);
-
-    return $db->affected_rows() > 0;
-}
-
-function revoke_invite(int $invite_id, int $user_id): bool
-{
-    global $db;
-
-    $db->sql_query_prepared("
-        UPDATE invites SET status='revoked'
-        WHERE id=? AND inviter_id=? AND status='pending'
-        LIMIT 1
-    ", [$invite_id, $user_id]);
-
-    if ($db->affected_rows() > 0) {
-        $db->sql_query_prepared("UPDATE users SET invites = invites + 1 WHERE id = ?", [$user_id]);
-        return true;
-    }
-
-    return false;
-}
-
 function expire_old_invites(): void
 {
     global $db;
@@ -234,25 +127,6 @@ function expire_old_invites(): void
         UPDATE invites SET status='expired'
         WHERE status='pending' AND expires_at IS NOT NULL AND expires_at < ?
     ", [$now]);
-}
-
-function get_user_invites(int $user_id): array
-{
-    global $db;
-
-    expire_old_invites();
-
-    $q = $db->sql_query_prepared("
-        SELECT i.*, u.username AS invitee_name
-        FROM invites i
-        LEFT JOIN users u ON i.invitee_id = u.id
-        WHERE i.inviter_id = ?
-        ORDER BY i.created_at DESC
-    ", [$user_id]);
-
-    $invites = [];
-    while ($q && ($row = $db->fetch_array($q))) $invites[] = $row;
-    return $invites;
 }
 
 function get_invite_by_id(int $id, int $user_id = 0): array|false
@@ -272,21 +146,6 @@ function get_invite_by_id(int $id, int $user_id = 0): array|false
         WHERE i.id = ? {$where} LIMIT 1
     ", $params);
     return ($q && $db->num_rows($q)) ? $db->fetch_array($q) : false;
-}
-
-function send_invite_email(string $to_email, string $code, string $inviter_name): bool
-{
-    global $BASEURL, $SITENAME, $lang;
-    $invite_url = rtrim($BASEURL, '/') . '/signup.php?invite=' . $code;
-    $subject    = ags_fmt($lang->manage_invites['mail_subject'], (string)$SITENAME);
-    $message    = ags_fmt(
-        $lang->manage_invites['mail_body'],
-        $inviter_name,
-        (string)$SITENAME,
-        $invite_url,
-        INVITE_EXPIRE_DAYS
-    );
-    return my_mail($to_email, $subject, $message);
 }
 
 function get_invite_stats(): array
@@ -314,41 +173,6 @@ function invite_status_label(string $status): string
         'revoked' => $lang->manage_invites['status_revoked'],
         default   => ucfirst($status),
     };
-}
-
-function invite_status_badge(string $status): string
-{
-    $label = htmlspecialchars(invite_status_label($status));
-    return match($status) {
-        'pending' => '<span class="badge bg-warning text-dark"><i class="fas fa-clock me-1"></i>' . $label . '</span>',
-        'used'    => '<span class="badge bg-success"><i class="fas fa-check me-1"></i>' . $label . '</span>',
-        'expired' => '<span class="badge bg-secondary"><i class="fas fa-times me-1"></i>' . $label . '</span>',
-        'revoked' => '<span class="badge bg-danger"><i class="fas fa-ban me-1"></i>' . $label . '</span>',
-        default   => '<span class="badge bg-light text-dark">' . htmlspecialchars($status) . '</span>',
-    };
-}
-
-function get_invite_tree(int $user_id, int $depth = 0, int $max_depth = 3): array
-{
-    global $db;
-    if ($depth >= $max_depth) return [];
-
-    $q = $db->sql_query_prepared("
-        SELECT i.*, u.username AS invitee_name, u.usergroup, u.added
-        FROM invites i
-        LEFT JOIN users u ON i.invitee_id = u.id
-        WHERE i.inviter_id = ? AND i.status = 'used'
-        ORDER BY i.used_at DESC
-    ", [$user_id]);
-
-    $tree = [];
-    while ($q && ($row = $db->fetch_array($q))) {
-        $row['children'] = $row['invitee_id']
-            ? get_invite_tree((int)$row['invitee_id'], $depth + 1, $max_depth)
-            : [];
-        $tree[] = $row;
-    }
-    return $tree;
 }
 
 // Strings for manage_invites.js: js_* keys without the prefix
@@ -565,8 +389,6 @@ foreach ($stat_cards as [$label, $val, $icon, $color, $desc]):
 						<a href="<?= get_profile_link($inv['inviter_id']) ?>">
 						     <i class="fas fa-user-circle me-1"></i><?= format_name($inv['inviter_name'], $inv['inviter_usergroup']) ?>
 					    </a>
-
-
 
                         <?php else: ?>
                         <span class="text-muted">—</span>

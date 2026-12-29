@@ -10,6 +10,8 @@ class IMDB {
     protected string $imdbId;
     protected array $data = [];
 
+    // Вставь сюда свой TMDB API ключ
+    private const TMDB_API_KEY = 'your key';
     private const TMDB_BASE    = 'https://api.themoviedb.org/3';
     private const TMDB_IMG     = 'https://image.tmdb.org/t/p/w500';
 
@@ -21,17 +23,6 @@ class IMDB {
         } else {
             throw new InvalidArgumentException("Invalid IMDb ID or URL format", self::ERR_INVALID_ID);
         }
-    }
-
-    // Ключ TMDB лежит в include/config.php, а не здесь: этот файл публикуется на GitHub.
-    //   $config['tmdb_api_key'] = '...';
-    private static function apiKey(): string {
-        $config = $GLOBALS['artcore']->config ?? $GLOBALS['config'] ?? [];
-        $key    = is_array($config) ? trim((string)($config['tmdb_api_key'] ?? '')) : '';
-        if ($key === '') {
-            throw new Exception("TMDB API key is not set: add \$config['tmdb_api_key'] to include/config.php", self::ERR_REQUEST);
-        }
-        return $key;
     }
 
     // ── HTTP запрос ──────────────────────────────────────────
@@ -68,7 +59,7 @@ class IMDB {
     // ── Найти TMDB ID по IMDb ID ─────────────────────────────
 
     protected function findTmdbId(): array {
-        $url  = self::TMDB_BASE . "/find/{$this->imdbId}?external_source=imdb_id&api_key=" . rawurlencode(self::apiKey());
+        $url  = self::TMDB_BASE . "/find/{$this->imdbId}?external_source=imdb_id&api_key=" . self::TMDB_API_KEY;
         $data = $this->fetchJson($url);
 
         // Сначала ищем фильм
@@ -87,7 +78,7 @@ class IMDB {
     // ── Получить детали фильма/сериала ───────────────────────
 
     protected function fetchDetails(string $type, int $tmdbId): array {
-        $url = self::TMDB_BASE . "/{$type}/{$tmdbId}?api_key=" . rawurlencode(self::apiKey())
+        $url = self::TMDB_BASE . "/{$type}/{$tmdbId}?api_key=" . self::TMDB_API_KEY
              . "&append_to_response=credits,keywords,release_dates,videos,external_ids";
         return $this->fetchJson($url) ?? [];
     }

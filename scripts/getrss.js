@@ -147,6 +147,10 @@ document.addEventListener('DOMContentLoaded', function () {
         }, false);
     });
 
+    // Categories already chosen by the server (edit link, browse filters)
+    document.querySelectorAll('.cat-pick-btn.active').forEach(btn => selectedCats.add(btn.dataset.id));
+    if (selectedCats.size) syncSelected();
+
     // Restore state after browser back/forward (checkbox may stay checked)
     const showall = document.getElementById('showall');
     if (showall && showall.checked) handleSelectAll(showall);

@@ -856,6 +856,47 @@ function renderPermissionsTab(): string
 }
 
 /** Предупреждения */
+/** Подсказки из жалобы (reports.php): ?do=warn|ban&reason=…&time=7-0-0. Только заполняют форму */
+function eu_prefill(string $do, string $key): string
+{
+    if (($_GET['do'] ?? '') !== $do || !is_string($_GET[$key] ?? null)) {
+        return '';
+    }
+    return mb_substr(trim(str_replace(["\r", "\n"], ' ', $_GET[$key])), 0, 255);
+}
+
+/** Номер жалобы, из которой пришли, скрытым полем формы */
+function eu_report_field(string $do): string
+{
+    $id = (int)eu_prefill($do, 'report');
+    return $id > 0 ? '<input type="hidden" name="from_report" value="' . $id . '">' : '';
+}
+
+/** Наказание по жалобе сохранено: закрываем её. Номер остаётся только в истории для персонала */
+function eu_close_report(int $uid, string $what): void
+{
+    global $db, $artcore, $lang;
+
+    $id = is_string($_POST['from_report'] ?? null) ? (int)$_POST['from_report'] : 0;
+    if ($id <= 0) {
+        return;
+    }
+
+    $db->sql_query_prepared(
+        "UPDATE reports SET dealtwith = 1, dealtby = ?, updated_at = ?,
+                description = CONCAT(COALESCE(description, ''), ?)
+         WHERE id = ? AND reported_user_id = ? AND dealtwith = 0",
+        [(int)$artcore->user['id'], TIMENOW, "\n\n--- ADMIN NOTES ---\n" . $what, $id, $uid]
+    );
+    if ((int)$db->affected_rows() !== 1) {
+        return;   // чужая или уже закрытая
+    }
+
+    modcomment("Report #{$id} closed: {$what}");
+    write_log("Report #{$id} resolved by {$artcore->user['username']}: {$what}");
+    flash_message(ags_fmt((string)($lang->edituser['msg_report_closed'] ?? 'Report #{1} has been closed.'), $id), 'info');
+}
+
 function renderWarningsTab(): string
 {
     global $userdata, $ban_user_limit, $dateformat, $lang;
@@ -896,9 +937,10 @@ function renderWarningsTab(): string
                   . eu_switch($L['opt_warned'], 'warned', true, 'fa-triangle-exclamation', 'yes', 'no', $L['lbl_warn_status'])
                   . '</div>';
     } else {
-        $controls = eu_field($L['lbl_warn_duration'], '<select name="warnlength" class="form-select">' . weeks() . '</select>', '', 'fa-hourglass-half')
+        $controls = eu_report_field('warn')
+                  . eu_field($L['lbl_warn_duration'], '<select name="warnlength" class="form-select">' . weeks() . '</select>', '', 'fa-hourglass-half')
                   . eu_field($L['lbl_warn_reason'],
-                        '<input type="text" class="form-control" name="warnpm" maxlength="255" placeholder="' . htmlspecialchars((string)$L['ph_warn_reason']) . '">',
+                        '<input type="text" class="form-control" name="warnpm" maxlength="255" value="' . htmlspecialchars(eu_prefill('warn', 'reason'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '" placeholder="' . htmlspecialchars((string)$L['ph_warn_reason']) . '">',
                         $L['hint_warn_reason'] ?? 'The reason is sent to the user in a PM.', 'fa-comment-dots');
     }
 
@@ -1403,10 +1445,14 @@ function renderQuickBanModal(bool $is_banned): string
         '0-4-0' => 'opt_ban_4m', '0-5-0' => 'opt_ban_5m', '0-6-0' => 'opt_ban_6m', '0-0-1' => 'opt_ban_1y',
         '0-0-2' => 'opt_ban_2y', '---' => 'opt_ban_perm',
     ];
+    $wanted  = $current ? (string)$current['bantime'] : eu_prefill('ban', 'time');
+    if (!isset(fetch_ban_times()[$wanted])) {
+        $wanted = '---';
+    }
     $options = '';
     foreach (fetch_ban_times() as $val => $label) {
         $val = (string)$val;
-        $sel = ($current && (string)$current['bantime'] === $val) || (!$current && $val === '---');
+        $sel = $val === $wanted;
         $options .= '<option value="' . htmlspecialchars($val) . '"' . ($sel ? ' selected' : '') . '>'
                   . htmlspecialchars((string)(isset($keys[$val]) ? $L[$keys[$val]] : $label)) . '</option>';
     }
@@ -1422,6 +1468,7 @@ function renderQuickBanModal(bool $is_banned): string
       <input type="hidden" name="userid" value="' . $uid . '">
       <input type="hidden" name="my_post_key" value="' . generate_post_check() . '">
       <input type="hidden" name="quick_ban" value="1">
+      ' . eu_report_field('ban') . '
       <div class="modal-header ' . ($is_banned ? 'bg-warning text-dark' : 'bg-danger text-white') . '">
         <h5 class="modal-title" id="quickBanTitle"><i class="fa-solid ' . ($is_banned ? 'fa-pen-to-square' : 'fa-ban') . ' me-2"></i>' . $title . '</h5>
         <button type="button" class="btn-close' . ($is_banned ? '' : ' btn-close-white') . '" data-bs-dismiss="modal" aria-label="' . htmlspecialchars((string)$L['cancel']) . '"></button>
@@ -1429,8 +1476,8 @@ function renderQuickBanModal(bool $is_banned): string
       <div class="modal-body">
         ' . eu_field($L['ban_duration'], '<select name="ban_duration" class="form-select">' . $options . '</select>', '', 'fa-hourglass-half') . '
         ' . eu_field($L['ban_reason'],
-              '<textarea name="ban_reason" class="form-control" rows="3" maxlength="500" required placeholder="' . htmlspecialchars((string)$L['ph_ban_reason']) . '">'
-              . htmlspecialchars_uni((string)($current['reason'] ?? '')) . '</textarea>', '', 'fa-comment', true) . '
+              '<textarea name="ban_reason" class="form-control" rows="3" maxlength="255" required placeholder="' . htmlspecialchars((string)$L['ph_ban_reason']) . '">'
+              . htmlspecialchars_uni((string)($current['reason'] ?? eu_prefill('ban', 'reason'))) . '</textarea>', '', 'fa-comment', true) . '
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-outline-secondary st-pill" data-bs-dismiss="modal"><i class="fa-solid fa-xmark me-1"></i>' . $L['cancel'] . '</button>
@@ -2164,7 +2211,7 @@ function handleEditUser(): void
        . '<script src="' . $BASEURL . '/scripts/avatar_upload.js?ver=5"></script>'
        . '<script src="' . $BASEURL . '/scripts/edit_delete_comment.js"></script>'
        . '<script src="' . $BASEURL . '/admin/scripts/chart.umd.min.js"></script>'
-       . '<script src="' . $BASEURL . '/admin/scripts/edituser.js?ver=24"></script>';
+       . '<script src="' . $BASEURL . '/admin/scripts/edituser.js?ver=25"></script>';
 
     stdfoot();
 }
@@ -2427,6 +2474,7 @@ function processUserUpdateData(): array
         $updateData['warnedby']    = (int)$artcore->user['id'];
         modcomment('User warned ' . ($weeks === 255 ? 'permanently' : "for {$weeks} weeks") . '. Reason: ' . ($reason !== '' ? $reason : 'No reason given.'));
         write_log("User {$userdata['username']} ({$uid}) warned by {$artcore->user['username']}");
+        eu_close_report($uid, 'Warned (' . ($weeks === 255 ? 'permanently' : "{$weeks} weeks") . ')');
 
         require_once INC_PATH . '/functions_pm.php';
         $reasonPm = $reason !== '' ? str_replace(['[', ']'], ['(', ')'], $reason) : '—';
@@ -2457,7 +2505,7 @@ function processUserUpdateData(): array
         if (!isset($times[$duration])) {
             $duration = '---';
         }
-        $reason = mb_substr(trim(str_replace(["\r", "\n"], ' ', (string)$post('ban_reason'))), 0, 500);
+        $reason = mb_substr(trim(str_replace(["\r", "\n"], ' ', (string)$post('ban_reason'))), 0, 255);   // столбец reason — varchar(255)
         if ($reason === '') {
             $reason = 'No reason given.';
         }
@@ -2488,6 +2536,7 @@ function processUserUpdateData(): array
                 write_log("User {$userdata['username']} ({$uid}) banned by {$artcore->user['username']} ({$label})");
                 flash_message($L['msg_user_banned'] ?? 'User banned.', 'success');
             }
+            eu_close_report($uid, "Banned ({$label})");
 
         }
     }

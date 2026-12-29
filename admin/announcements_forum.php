@@ -72,6 +72,13 @@ function af_redirect(string $msg = ''): never
     redirect('admin/index.php?act=announcements_forum', $msg);
 }
 
+/** Меняющие действия: только POST с токеном, иначе их можно вызвать чужой ссылкой */
+function af_require_post(): void
+{
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') af_redirect();
+    verify_post_check((string)($_POST['my_post_key'] ?? ''));
+}
+
 function af_get_announcement(int $id): array
 {
     global $db, $lang;
@@ -225,7 +232,7 @@ match ($action) {
 
 function af_handle_list(): void
 {
-    global $db, $lang;
+    global $db, $lang, $artcore;
 
     stdhead($lang->announcements_forum['pane_list'] . ' ' . AF_VERSION);
 
@@ -348,8 +355,7 @@ function af_handle_list(): void
     <script>
     function afDelete(id, subject) {
         document.getElementById('deleteTitle').textContent = subject;
-        document.getElementById('deleteConfirmBtn').href =
-            '<?= $script ?>?act=announcements_forum&action=delete&id=' + id + '&sure=yes';
+        document.getElementById('deleteId').value = id;
         new bootstrap.Modal(document.getElementById('deleteModal')).show();
     }
     function afDuplicate(id) {
@@ -357,7 +363,7 @@ function af_handle_list(): void
         fetch('<?= $script ?>?act=announcements_forum&action=duplicate&id=' + id, {
             method: 'POST',
             headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: 'do=duplicate'
+            body: 'do=duplicate&my_post_key=<?= rawurlencode($artcore->post_code) ?>'
         })
         .then(r => r.json())
         .then(d => { if (d.success) location.reload(); else alert(d.message); });
@@ -373,7 +379,7 @@ function af_handle_list(): void
 
 function af_handle_view(int $id): void
 {
-    global $db, $parser, $parser_options, $lang;
+    global $db, $parser, $parser_options, $lang, $artcore;
 
     if ($id <= 0) af_redirect($lang->announcements_forum['flash_invalid_id']);
     $row    = af_get_announcement($id);
@@ -486,8 +492,7 @@ function af_handle_view(int $id): void
     <script>
     function afDelete(id, subject) {
         document.getElementById('deleteTitle').textContent = subject;
-        document.getElementById('deleteConfirmBtn').href =
-            '<?= $script ?>?act=announcements_forum&action=delete&id=' + id + '&sure=yes';
+        document.getElementById('deleteId').value = id;
         new bootstrap.Modal(document.getElementById('deleteModal')).show();
     }
     function afDuplicate(id) {
@@ -495,7 +500,7 @@ function af_handle_view(int $id): void
         fetch('<?= $script ?>?act=announcements_forum&action=duplicate&id=' + id, {
             method: 'POST',
             headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: 'do=duplicate'
+            body: 'do=duplicate&my_post_key=<?= rawurlencode($artcore->post_code) ?>'
         })
         .then(r => r.json())
         .then(d => { if (d.success) window.location.href = d.redirect_url; else alert(d.message); });
@@ -514,6 +519,7 @@ function af_handle_add(string $do): void
     global $db, $artcore, $cache, $lang;
 
     if ($do === 'save') {
+        af_require_post();
         $subject  = trim($_POST['subject'] ?? '');
         $message  = trim($_POST['message'] ?? '');
         $fid      = (int)($_POST['fid'] ?? -1);
@@ -571,6 +577,7 @@ function af_handle_edit(int $id, string $do): void
     $row = af_get_announcement($id);
 
     if ($do === 'save') {
+        af_require_post();
         $subject  = trim($_POST['subject'] ?? '');
         $message  = trim($_POST['message'] ?? '');
         $fid      = (int)($_POST['fid'] ?? -1);
@@ -619,7 +626,8 @@ function af_handle_delete(int $id): void
 {
     global $db, $cache, $lang;
 
-    if ($id <= 0 || ($_GET['sure'] ?? '') !== 'yes') {
+    af_require_post();
+    if ($id <= 0) {
         af_redirect($lang->announcements_forum['flash_delete_cancelled']);
     }
 
@@ -640,7 +648,8 @@ function af_handle_duplicate(int $id): void
 
     header('Content-Type: application/json');
 
-    if ($id <= 0 || ($_POST['do'] ?? '') !== 'duplicate') {
+    if ($id <= 0 || ($_POST['do'] ?? '') !== 'duplicate'
+        || !verify_post_check((string)($_POST['my_post_key'] ?? ''), true)) {
         echo json_encode(['success' => false, 'message' => $lang->announcements_forum['json_invalid_request']]);
         exit;
     }
@@ -739,6 +748,7 @@ function af_render_form(string $mode, array $data = [], array $errors = []): voi
 
         <form method="post" action="<?= $action_url ?>">
             <input type="hidden" name="do" value="save">
+            <input type="hidden" name="my_post_key" value="<?= htmlspecialchars($artcore->post_code) ?>">
 
             <!-- Basic Settings -->
             <div class="card shadow-sm border-0 mb-4">
@@ -859,7 +869,8 @@ function af_render_form(string $mode, array $data = [], array $errors = []): voi
 
 function af_delete_modal(string $script): string
 {
-    global $lang;
+    global $lang, $artcore;
+    $t_token  = htmlspecialchars($artcore->post_code);
     $t_title  = htmlspecialchars($lang->announcements_forum['modal_delete_title']);
     $t_text   = htmlspecialchars($lang->announcements_forum['modal_delete_text']);
     $t_warn   = htmlspecialchars($lang->announcements_forum['modal_delete_warn']);
@@ -881,9 +892,12 @@ function af_delete_modal(string $script): string
             </div>
             <div class="modal-footer">
                 <button class="btn btn-secondary" data-bs-dismiss="modal">{$t_cancel}</button>
-                <a href="#" id="deleteConfirmBtn" class="btn btn-danger">
-                    <i class="fas fa-trash me-1"></i>{$t_delete}
-                </a>
+                <form method="post" action="{$script}?act=announcements_forum" class="m-0">
+                    <input type="hidden" name="action" value="delete">
+                    <input type="hidden" name="id" id="deleteId" value="">
+                    <input type="hidden" name="my_post_key" value="{$t_token}">
+                    <button type="submit" class="btn btn-danger"><i class="fas fa-trash me-1"></i>{$t_delete}</button>
+                </form>
             </div>
         </div>
     </div>

@@ -77,6 +77,15 @@ document.addEventListener('DOMContentLoaded', function () {
         syncSaveBar(document.querySelector('#userTabs .eu-tab.active'));
     }
 
+    // Пришли из жалобы: сразу открыть нужную форму (?do=warn | ban)
+    const want = new URLSearchParams(location.search).get('do');
+    if (want === 'warn') {
+        showTab('#warning');
+    } else if (want === 'ban') {
+        const banModal = document.getElementById('quickBanModal');
+        if (banModal && window.bootstrap) bootstrap.Modal.getOrCreateInstance(banModal).show();
+    }
+
     // Кнопки «перейти к вкладке» (H&R → Предупреждения / Права)
     page.addEventListener('click', e => {
         const go = e.target.closest('[data-eu-goto]');

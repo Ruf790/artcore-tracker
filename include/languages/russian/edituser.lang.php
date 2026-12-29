@@ -513,6 +513,7 @@ $language['edituser'] = array (
 	'err_username_invalid' => 'Недопустимый ник — ник не изменён.',
 	'err_username_taken'   => 'Такой ник уже занят — ник не изменён.',
 	'msg_user_banned'      => 'Пользователь забанен.',
+	'msg_report_closed'    => 'Жалоба #{1} закрыта.',
 	'msg_ban_updated'      => 'Бан обновлён.',
 	'msg_sessions_killed'  => 'Все сессии пользователя завершены.',
 	'msg_lockout_reset'    => 'Блокировка входа снята.',

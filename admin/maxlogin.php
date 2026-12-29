@@ -1228,7 +1228,7 @@ class LoginAttemptsManager
         $db->sql_query_prepared("DELETE FROM loginattempts WHERE id = ?", [$this->id]);
 
         if ($returnToRequests) {
-            redirect('admin.php?act=viewunbaniprequest');
+            redirect($_SERVER['PHP_SELF'] . '?act=viewunbaniprequest');
         }
 
         redirect($_SERVER['PHP_SELF'] . '?act=maxlogin&update=Delete');
@@ -1245,9 +1245,9 @@ class LoginAttemptsManager
         $added = my_datee('relative', $attempt['added']);
         $fromRequests = isset($_GET['return']) && $_GET['return'] === 'yes';
         $returnHidden = $fromRequests
-            ? '<input type="hidden" name="returnto" value="admin.php?act=viewunbaniprequest">'
+            ? '<input type="hidden" name="returnto" value="' . htmlspecialchars($_SERVER['PHP_SELF'], ENT_QUOTES) . '?act=viewunbaniprequest">'
             : '';
-        $cancelUrl = $fromRequests ? 'admin.php?act=viewunbaniprequest' : '?act=maxlogin';
+        $cancelUrl = $fromRequests ? '?act=viewunbaniprequest' : '?act=maxlogin';
         $postKey = htmlspecialchars((string) $artcore->post_code, ENT_QUOTES);
         $status = $this->statusBadge($attempt['banned'] === 'yes');
 

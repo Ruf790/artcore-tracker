@@ -833,4 +833,13 @@ Thank you,
     'js_confirm_delete_draft'   => 'Delete this draft? This cannot be undone.',
     'js_confirm_delete_drafts'  => 'Delete {1} selected draft(s)? This cannot be undone.',
 
+    'nav_passkey' => 'Passkey',
+    'hint_passkey_sub' => 'The personal key the tracker knows you by in your torrent client',
+    'lbl_passkey_after' => 'The old key stops working right after the change.',
+    'hint_passkey_after' => 'Torrents in your client will report an invalid passkey until you download the .torrent files again or replace the tracker address in the client. Your RSS link changes too.',
+    'lbl_passkey_now' => 'Your passkey',
+    'hint_passkey_now' => 'Do not show it to anyone: it can be used to download in your name.',
+    'btn_passkey_change' => 'Change passkey',
+    'js_confirm_passkey' => 'Change your passkey? Old .torrent files will stop working.',
+    'flash_passkey_changed' => 'Passkey changed. Download your .torrent files again.',
 );

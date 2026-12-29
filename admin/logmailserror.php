@@ -91,12 +91,22 @@ function handleMailErrorActions(): void
         return;
     }
     
+    // Очистка и удаление — только с токеном формы
+    if (isset($_POST['clear']) || in_array($_POST['action'] ?? '', ['delete', 'retry'], true)) {
+        verify_post_check((string)($_POST['my_post_key'] ?? ''));
+    }
+
     if (($_POST['clear'] ?? '') === 'yes') {
         $db->sql_query_prepared('TRUNCATE TABLE mailerrors');
         showAlert('success', '<i class="fas fa-trash"></i> ' . htmlspecialchars($lang->logmailserror['flash_cleared']));
         return;
     }
     
+    if (($_POST['action'] ?? '') === 'retry') {
+        retryMailError((int)($_POST['eid'] ?? 0));
+        return;
+    }
+
     if (($_POST['action'] ?? '') === 'delete' && !empty($_POST['logid'])) {
         $log_ids = array_filter($_POST['logid'], 'is_numeric');
         if (!empty($log_ids)) {
@@ -113,6 +123,68 @@ function handleMailErrorActions(): void
             );
         }
     }
+}
+
+/**
+ * Отправить письмо из лога ещё раз. Адрес и текст берутся из базы, а не из формы
+ */
+function retryMailError(int $eid): void
+{
+    global $db, $lang, $SITEEMAIL;
+    $L = $lang->logmailserror;
+
+    $q   = $db->sql_query_prepared('SELECT * FROM mailerrors WHERE eid = ? LIMIT 1', [$eid]);
+    $row = $q ? $db->fetch_array($q) : null;
+    if (!$row) {
+        showAlert('warning', htmlspecialchars($L['flash_retry_gone']));
+        return;
+    }
+
+    [$format, $body, $text] = lme_mail_parts((string)$row['message']);
+    $from = (string)$row['fromaddress'];
+    if ($from === trim((string)($SITEEMAIL ?? ''))) {
+        $from = '';   // обычный отправитель: подставится вместе с именем сайта
+    }
+
+    if (my_mail((string)$row['toaddress'], (string)$row['subject'], $body, $from, '', '', false, $format, $text)) {
+        // Ушло: запись больше не нужна, иначе письмо легко отправить дважды
+        $db->sql_query_prepared('DELETE FROM mailerrors WHERE eid = ?', [$eid]);
+        showAlert('success', htmlspecialchars($L['js_resend_ok']));
+        return;
+    }
+
+    // Новая неудача записана отдельной строкой: оставляем её вместо старой
+    $q   = $db->sql_query_prepared(
+        'SELECT error FROM mailerrors WHERE eid > ? AND toaddress = ? ORDER BY eid DESC LIMIT 1',
+        [$eid, (string)$row['toaddress']]
+    );
+    $new = $q ? $db->fetch_array($q) : null;
+    if ($new) {
+        $db->sql_query_prepared('DELETE FROM mailerrors WHERE eid = ?', [$eid]);
+    }
+    showAlert('danger', htmlspecialchars(ags_fmt($L['js_resend_failed'], (string)($new['error'] ?? '?'))));
+}
+
+/**
+ * Письмо в логе лежит уже собранным: достаём из него вид и текст
+ * @return array{0:string,1:string,2:string} формат для my_mail(), тело, текстовая версия
+ */
+function lme_mail_parts(string $message): array
+{
+    if (preg_match('/^--(=_NextPart[a-f0-9]{32})\r?$/m', $message, $m)) {
+        $parts = ['plain' => '', 'html' => ''];
+        foreach (explode('--' . $m[1], $message) as $chunk) {
+            if (preg_match('~^\s*Content-Type: text/(plain|html);.*?\r?\n\r?\n(.*)$~s', $chunk, $p)) {
+                $parts[$p[1]] = trim($p[2]);
+            }
+        }
+        if ($parts['html'] !== '') {
+            return ['both', $parts['html'], $parts['plain']];
+        }
+    }
+
+    $is_html = preg_match('~<(?:!doctype|html|body|table|div|p|br|a\s)[^>]*>~i', $message) === 1;
+    return [$is_html ? 'html' : 'text', rtrim($message), ''];
 }
 
 /**
@@ -140,7 +212,7 @@ function showAlert(string $type, string $message): void
  */
 function renderSearchForm(): void
 {
-    global $_this_script_no_act, $lang;
+    global $_this_script_no_act, $lang, $artcore;
     $L = $lang->logmailserror;
     $searchstr = htmlspecialchars($_GET['query'] ?? '');
     
@@ -172,6 +244,7 @@ function renderSearchForm(): void
                 <div class="mt-3 d-flex gap-2">
                     <form method="post" class="d-inline">
                         <input type="hidden" name="clear" value="yes">
+                        <input type="hidden" name="my_post_key" value="' . htmlspecialchars($artcore->post_code) . '">
                         <button type="submit" class="btn btn-outline-danger btn-sm" 
                                 onclick="return confirm(' . lme_js_attr($L['confirm_clear_all']) . ')">
                             <i class="fas fa-trash-alt me-1"></i> ' . htmlspecialchars($L['btn_clear_all']) . '
@@ -327,6 +400,7 @@ function renderMailErrorLogsTable(array $logs, int $total_count, string $multipa
             
             <form method="post" action="' . htmlspecialchars($_this_script_ ?? '') . '" id="mailErrorLogsForm">
                 <input type="hidden" name="action" value="delete">
+                <input type="hidden" name="my_post_key" value="' . htmlspecialchars($artcore->post_code) . '">
                 
                 <div class="table-responsive">';
     
@@ -469,9 +543,7 @@ function renderMailErrorLogsTable(array $logs, int $total_count, string $multipa
                                 <i class="fas fa-trash"></i>
                             </button>
                             <button type="button" class="btn btn-outline-warning retry-email-btn" 
-                                    data-from="' . htmlspecialchars($log['fromaddress']) . '"
-                                    data-to="' . htmlspecialchars($log['toaddress']) . '"
-                                    data-message="' . htmlspecialchars($log['message']) . '"
+                                    data-eid="' . (int)$log['eid'] . '"
                                     title="' . htmlspecialchars($L['title_retry']) . '">
                                 <i class="fas fa-redo"></i>
                             </button>
@@ -673,29 +745,21 @@ document.addEventListener("DOMContentLoaded", function() {
     document.querySelectorAll(".retry-email-btn").forEach(btn => {
         btn.addEventListener("click", function() {
             if (confirm(t("confirm_retry", "Attempt to resend this email?"))) {
-                // AJAX call to resend email
-                fetch('?act=retryemail', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({
-                        from: this.dataset.from,
-                        to: this.dataset.to,
-                        message: this.dataset.message
-                    })
-                })
-                .then(response => response.json())
-                .then(data => {
-                    if (data.success) {
-                        alert(t("resend_ok", "Email resent successfully!"));
-                    } else {
-                        alert(t("resend_failed", "Failed to resend: {1}", data.error));
-                    }
-                })
-                .catch(error => {
-                    alert(t("error", "Error: {1}", error));
-                });
+                this.disabled = true;
+                const list = document.getElementById("mailErrorLogsForm");
+                const form = document.createElement("form");
+                form.method = "post";
+                form.action = list.getAttribute("action");
+                const add = (name, value) => {
+                    const i = document.createElement("input");
+                    i.type = "hidden"; i.name = name; i.value = value;
+                    form.appendChild(i);
+                };
+                add("action", "retry");
+                add("eid", this.dataset.eid);
+                add("my_post_key", list.elements["my_post_key"].value);
+                document.body.appendChild(form);
+                form.submit();
             }
         });
     });

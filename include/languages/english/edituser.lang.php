@@ -516,6 +516,7 @@ $language['edituser'] = array (
 	'err_username_invalid' => 'Invalid username — the username was not changed.',
 	'err_username_taken'   => 'This username is already taken — the username was not changed.',
 	'msg_user_banned'      => 'The user has been banned.',
+	'msg_report_closed'    => 'Report #{1} has been closed.',
 	'msg_ban_updated'      => 'The ban has been updated.',
 	'msg_sessions_killed'  => 'All sessions of the user have been terminated.',
 	'msg_lockout_reset'    => 'The login lockout has been reset.',

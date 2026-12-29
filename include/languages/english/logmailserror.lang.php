@@ -8,6 +8,7 @@ $language['logmailserror'] = array (
 	// ── Flash messages ──
 	'flash_cleared'           => 'Error log table has been completely cleared!',
 	'flash_deleted'           => 'Successfully deleted {1} {2}!',
+	'flash_retry_gone'        => 'This email is no longer in the log.',
 	'plural_entry_1'          => 'error entry',
 	'plural_entry_2'          => 'error entries',
 	'plural_entry_5'          => 'error entries',

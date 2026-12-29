@@ -61,7 +61,14 @@ function display_error(string $title, string $message): void
 $action = (string)($_POST['action'] ?? $_GET['action'] ?? '');
 
 if ($action === 'delete') {
-    $id = (int)($_GET['id'] ?? 0);
+    // Только POST с токеном: иначе удаление сработало бы от простого перехода по ссылке
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        redirect($_SERVER['PHP_SELF'] . '?act=viewunbaniprequest');
+        exit;
+    }
+    verify_post_check((string)($_POST['my_post_key'] ?? ''));
+
+    $id = (int)($_POST['id'] ?? 0);
 
     if ($id <= 0) {
         display_error($lang->viewunbaniprequest['err_title'], $lang->viewunbaniprequest['err_invalid_id']);
@@ -256,12 +263,12 @@ $L = static fn(string $key): string => htmlspecialchars((string)$lang->viewunban
                                        data-bs-toggle="tooltip" title="<?= $L('tip_edit_login') ?>">
                                         <i class="bi bi-pencil"></i>
                                     </a>
-                                    <a href="<?= $_this_script_no_act ?>?act=maxlogin&action=delete&id=<?= (int)$request['loginaid'] ?>&return=yes"
-                                       class="btn btn-outline-warning"
-                                       data-bs-toggle="tooltip" title="<?= $L('tip_delete_login') ?>"
-                                       onclick="return confirm(t('confirm_delete_login', 'Delete this failed login attempt?'))">
+                                    <button type="submit" form="loginDelForm" name="id" value="<?= (int)$request['loginaid'] ?>"
+                                            class="btn btn-outline-warning"
+                                            data-bs-toggle="tooltip" title="<?= $L('tip_delete_login') ?>"
+                                            onclick="return confirm(t('confirm_delete_login', 'Delete this failed login attempt?'))">
                                         <i class="bi bi-shield-x"></i>
-                                    </a>
+                                    </button>
                                 <?php endif; ?>
 
                                 <!-- Delete button — triggers modal -->
@@ -338,6 +345,12 @@ $L = static fn(string $key): string => htmlspecialchars((string)$lang->viewunban
 <?php endif; ?>
 </div>
 
+<!-- Удаление попытки входа: maxlogin.php принимает его только POST-запросом с токеном -->
+<form method="post" id="loginDelForm" action="<?= $_this_script_no_act ?>?act=maxlogin&amp;return=yes">
+    <input type="hidden" name="action" value="delete">
+    <input type="hidden" name="my_post_key" value="<?= htmlspecialchars($artcore->post_code) ?>">
+</form>
+
 <!-- ══════════════════ DELETE MODAL ══════════════════ -->
 <div class="modal fade" id="deleteModal" tabindex="-1" aria-labelledby="deleteModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
@@ -389,9 +402,14 @@ $L = static fn(string $key): string => htmlspecialchars((string)$lang->viewunban
                 <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">
                     <i class="bi bi-x-lg me-1"></i><?= $L('btn_cancel') ?>
                 </button>
-                <a href="#" id="modal-confirm-btn" class="btn btn-danger px-4">
-                    <i class="bi bi-trash3 me-1"></i><?= $L('btn_delete_request') ?>
-                </a>
+                <form method="post" action="<?= $_this_script_ ?>" class="m-0">
+                    <input type="hidden" name="action" value="delete">
+                    <input type="hidden" name="id" id="modal-del-id" value="">
+                    <input type="hidden" name="my_post_key" value="<?= htmlspecialchars($artcore->post_code) ?>">
+                    <button type="submit" class="btn btn-danger px-4">
+                        <i class="bi bi-trash3 me-1"></i><?= $L('btn_delete_request') ?>
+                    </button>
+                </form>
             </div>
         </div>
     </div>
@@ -419,8 +437,6 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 
     const modal      = new bootstrap.Modal(document.getElementById('deleteModal'));
-    const confirmBtn = document.getElementById('modal-confirm-btn');
-    const baseUrl    = <?= json_encode($_this_script_ . '&action=delete&id=') ?>;
 
     // Open modal on delete button click
     document.querySelectorAll('.btn-delete-request').forEach(btn => {
@@ -432,7 +448,7 @@ document.addEventListener('DOMContentLoaded', function () {
             document.getElementById('modal-id').textContent    = '#' + id;
             document.getElementById('modal-ip').textContent    = ip;
             document.getElementById('modal-email').textContent = email;
-            confirmBtn.href = baseUrl + id;
+            document.getElementById('modal-del-id').value = id;
 
             modal.show();
         });

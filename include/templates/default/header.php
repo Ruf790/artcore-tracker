@@ -201,7 +201,6 @@ $renderMenu = static function (array $m, string $profileHref) use ($iconColors):
 <?php endif; ?>
     <meta name="robots" content="index, follow">
 
-    <link rel="alternate" type="application/rss+xml" title="RSS 2.0" href="<?= $url('rss.php') ?>">
     <link rel="icon" href="<?= $url('favicon.ico') ?>" type="image/x-icon">
 
     <?= $includeCSS ?? '' ?>

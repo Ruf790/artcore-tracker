@@ -5,7 +5,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
     toggleButtons.forEach(button => {
         button.addEventListener('click', function () {
-            const wrapper = this.closest('.position-relative');
+            const wrapper = this.closest('.st-pw, .position-relative');
             if (!wrapper) return;
 
             const input = wrapper.querySelector('input');

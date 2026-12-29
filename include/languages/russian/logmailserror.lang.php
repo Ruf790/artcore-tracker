@@ -8,6 +8,7 @@ $language['logmailserror'] = array (
 	// ── Flash messages ──
 	'flash_cleared'           => 'Лог ошибок почты полностью очищен!',
 	'flash_deleted'           => 'Успешно удалено: {1} {2}.',
+	'flash_retry_gone'        => 'Этого письма уже нет в логе.',
 	'plural_entry_1'          => 'запись об ошибке',
 	'plural_entry_2'          => 'записи об ошибках',
 	'plural_entry_5'          => 'записей об ошибках',

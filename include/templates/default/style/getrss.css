@@ -244,6 +244,40 @@
     color: var(--bs-secondary-color);
 }
 
+/* ── Filters ── */
+.grss-page .grss-checks {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: .6rem;
+}
+.grss-page .grss-checks .form-check-label {
+    font-weight: 600;
+    color: var(--bs-emphasis-color);
+}
+
+/* ── Preview (result page) ── */
+.grss-page .grss-preview {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.grss-page .grss-preview li {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: .55rem 0;
+    border-top: 1px solid var(--bs-border-color-translucent);
+}
+.grss-page .grss-preview a {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-decoration: none;
+}
+.grss-page .grss-preview .grss-meta {
+    flex: 0 0 auto;
+}
+
 /* ── Sticky action bar ── */
 .grss-page .grss-actionbar {
     position: sticky;

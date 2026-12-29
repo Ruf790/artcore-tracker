@@ -93,6 +93,11 @@ function handleMailLogActions(): void
         return;
     }
     
+    // Очистка и удаление — только с токеном формы
+    if (isset($_POST['clear']) || ($_POST['action'] ?? '') === 'delete') {
+        verify_post_check((string)($_POST['my_post_key'] ?? ''));
+    }
+
     if (($_POST['clear'] ?? '') === 'yes') {
         $db->sql_query_prepared('TRUNCATE TABLE maillogs');
         showAlert('success', '<i class="fas fa-trash"></i> ' . htmlspecialchars($lang->logmails['flash_cleared']));
@@ -143,7 +148,7 @@ function showAlert(string $type, string $message): void
  */
 function renderSearchForm(): void
 {
-    global $_this_script_no_act, $lang;
+    global $_this_script_no_act, $lang, $artcore;
     $L = $lang->logmails;
     $searchstr = htmlspecialchars($_GET['query'] ?? '');
     
@@ -176,6 +181,7 @@ function renderSearchForm(): void
                 <div class="mt-3 d-flex gap-2">
                     <form method="post" class="d-inline">
                         <input type="hidden" name="clear" value="yes">
+                        <input type="hidden" name="my_post_key" value="' . htmlspecialchars($artcore->post_code) . '">
                         <button type="submit" class="btn btn-outline-danger btn-sm" 
                                 onclick="return confirm(' . ags_js_attr($L['js_confirm_clear']) . ')">
                             <i class="fas fa-trash-alt me-1"></i> ' . htmlspecialchars($L['btn_clear_all']) . '
@@ -316,6 +322,7 @@ function renderMailLogsTable(array $logs, int $total_count, string $multipage, $
             
             <form method="post" action="' . htmlspecialchars($_this_script_ ?? '') . '" id="mailLogsForm">
                 <input type="hidden" name="action" value="delete">
+                <input type="hidden" name="my_post_key" value="' . htmlspecialchars($artcore->post_code) . '">
                 
                 <div class="table-responsive">';
     

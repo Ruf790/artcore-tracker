@@ -52,6 +52,5 @@ $language['usercpnav'] = array
 'ucp_nav_sessions' => "Active Sessions",
 'ucp_nav_my_files' => "My Files",
 
-
-
+'ucp_nav_passkey' => "Passkey",
 );

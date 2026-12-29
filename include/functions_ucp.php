@@ -195,6 +195,7 @@ function usercp_menu_profile(): void
         ['usercp.php?action=profile',  'fa-solid fa-user-pen',      $lang->usercpnav['ucp_nav_edit_profile']],
         ['usercp.php?action=password', 'fa-solid fa-key',           $lang->usercpnav['ucp_nav_change_pass']],
         ['usercp.php?action=2fa',      'fa-solid fa-shield-halved', $lang->usercpnav['ucp_nav_2fa'] ?? 'Two-Factor Authentication'],
+        ['usercp.php?action=passkey',  'fa-solid fa-link',          $lang->usercpnav['ucp_nav_passkey'] ?? 'Passkey'],
         ['usercp.php?action=sessions', 'fa-solid fa-display',       $lang->usercpnav['ucp_nav_sessions'] ?? 'Active Sessions'],
         ['usercp.php?action=email',    'fa-solid fa-at',            $lang->usercpnav['ucp_nav_change_email']],
         ['usercp.php?action=avatar',   'fa-solid fa-image',         $lang->usercpnav['ucp_nav_change_avatar']],

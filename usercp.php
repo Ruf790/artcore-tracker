@@ -108,6 +108,8 @@ $breadcrumb_map = [
     'bookmarks'         => $lang->usercpnav['ucp_nav_book'],
 	'2fa'               => $lang->usercp['nav_2fa'],
     'do_2fa'            => $lang->usercp['nav_2fa'],
+    'passkey'           => $lang->usercp['nav_passkey'],
+    'do_passkey'        => $lang->usercp['nav_passkey'],
 ];
 
 if (isset($breadcrumb_map[$artcore->input['action']])) {
@@ -622,7 +624,7 @@ if ($artcore->input['action'] === 'email') {
         . '</form>'
         . ucp_close();
 
-    echo '<script src="' . $BASEURL . '/scripts/password-toggle.js" defer></script>';
+    echo '<script src="' . $BASEURL . '/scripts/password-toggle.js?ver=2" defer></script>';
     stdfoot();
     exit;
 }
@@ -3616,6 +3618,67 @@ if ($artcore->input['action'] === '2fa') {
     exit;
 }
 
+
+
+// ══════════════════════════════════════════════════════════════════════════
+// ACTION: do_passkey — пользователь сам меняет свой passkey (нужен пароль)
+// ══════════════════════════════════════════════════════════════════════════
+if ($artcore->input['action'] === 'do_passkey' && $artcore->request_method === 'post') {
+    verify_post_check($artcore->get_input('my_post_key'));
+
+    $uid = (int)$artcore->user['id'];
+
+    if (!validate_password_from_uid($uid, $artcore->get_input('password'))) {
+        $errors = inline_error([$lang->usercp['error_invalidpassword']]);
+        $artcore->input['action'] = 'passkey';
+    } else {
+        $db->sql_query_prepared("UPDATE users SET passkey = ? WHERE id = ?", [bin2hex(random_bytes(16)), $uid]);
+        write_log('User ' . $artcore->user['username'] . ' (' . $uid . ') changed own passkey', 'security');
+        redirect('usercp.php?action=passkey', $lang->usercp['flash_passkey_changed']);
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// ACTION: passkey — показать и сменить passkey
+// ══════════════════════════════════════════════════════════════════════════
+if ($artcore->input['action'] === 'passkey') {
+    $pk_field = static fn(string $attrs): string =>
+        '<div class="st-pw"><input type="password" class="form-control" ' . $attrs . ' />'
+        . '<button type="button" class="toggle-password" aria-label="' . $lang->usercp['tip_toggle_password'] . '"><i class="fa-solid fa-eye"></i></button></div>';
+
+    stdhead($lang->usercp['nav_passkey']);
+    build_breadcrumb();
+
+    echo ucp_open('fa-link', 'primary', $lang->usercp['nav_passkey'], $lang->usercp['hint_passkey_sub'])
+        . $errors
+        . '<div class="st-notice st-soft-warning mb-3"><i class="fa-solid fa-triangle-exclamation"></i>'
+        .   '<div><strong>' . $lang->usercp['lbl_passkey_after'] . '</strong><br>' . $lang->usercp['hint_passkey_after'] . '</div></div>'
+        . '<form action="usercp.php" method="post" autocomplete="off">'
+        . '<input type="hidden" name="action" value="do_passkey" />'
+        . '<input type="hidden" name="my_post_key" value="' . htmlspecialchars($artcore->post_code, ENT_QUOTES, 'UTF-8') . '" />'
+        . ucp_sec_open('fa-link', 'primary', $lang->usercp['nav_passkey'])
+        . '<div class="st-field st-field--split">'
+        .   '<label class="st-label" for="passkey_now"><i class="fa-solid fa-link text-primary"></i>' . $lang->usercp['lbl_passkey_now'] . '</label>'
+        .   $pk_field('id="passkey_now" readonly autocomplete="off" value="' . htmlspecialchars((string)$artcore->user['passkey'], ENT_QUOTES, 'UTF-8') . '"')
+        .   '<div class="st-hint"><i class="fa-solid fa-circle-info"></i>' . $lang->usercp['hint_passkey_now'] . '</div>'
+        . '</div>'
+        . '<div class="st-field">'
+        .   '<label class="st-label" for="passkey_pwd"><i class="fa-solid fa-lock text-warning"></i>' . $lang->usercp['current_password'] . '</label>'
+        .   $pk_field('name="password" id="passkey_pwd" required autocomplete="current-password"')
+        . '</div>'
+        . ucp_sec_close()
+        . '<div class="st-submitbar justify-content-end">'
+        .   '<button type="submit" class="btn btn-danger st-pill"'
+        .     ' data-ags-confirm="' . htmlspecialchars_uni($lang->usercp['js_confirm_passkey']) . '" data-ags-danger="1">'
+        .     '<i class="fa-solid fa-rotate me-2"></i>' . $lang->usercp['btn_passkey_change'] . '</button>'
+        . '</div></form>'
+        . ucp_close();
+
+    echo $swal_assets;
+    echo '<script src="' . $BASEURL . '/scripts/password-toggle.js?ver=2" defer></script>';
+    stdfoot();
+    exit;
+}
 
 
 // ══════════════════════════════════════════════════════════════════════════

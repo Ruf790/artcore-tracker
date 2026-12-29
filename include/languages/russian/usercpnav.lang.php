@@ -49,8 +49,5 @@ $language['usercpnav'] = array
 'ucp_nav_sessions' => "Активные сессии",
 'ucp_nav_my_files' => "Мои файлы",
 
-
-
-
-
+'ucp_nav_passkey' => "Passkey",
 );

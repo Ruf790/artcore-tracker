@@ -111,6 +111,11 @@ class SmtpMail extends MailHandler
 
         if (!$this->send_data('.', 250)) {
             $this->fatal_error('Mail may not be delivered. Reason: ' . $this->get_error());
+            // Сервер письмо не принял: раньше здесь всё равно возвращалось «отправлено»
+            if (!$this->keep_alive) {
+                $this->close();
+            }
+            return false;
         }
 
         if (!$this->keep_alive) {
