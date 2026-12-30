@@ -39,12 +39,14 @@ function commenttable_assets(): string
     }
     $done = true;
 
+    require_once INC_PATH . '/functions_usercard.php';
     $b = htmlspecialchars((string)$BASEURL, ENT_QUOTES);
     return '<link rel="stylesheet" href="' . $b . '/include/templates/default/style/comment_attachments.css">'
          . '<link rel="stylesheet" href="' . $b . '/include/templates/default/style/postbit.css?ver=303">'
          . '<link rel="stylesheet" href="' . $b . '/include/templates/default/style/comments.css?ver=3">'
          . '<script src="' . $b . '/scripts/edit_delete_comment.js?ver=5"></script>'
-         . '<script src="' . $b . '/scripts/commenttable.js?ver=2"></script>';
+         . '<script src="' . $b . '/scripts/commenttable.js?ver=2"></script>'
+         . user_card_assets();   // карточка при наведении на ник
 }
 
 /** Аватар автора комментария (.author_avatar — на ней core.js подменяет битые картинки) */

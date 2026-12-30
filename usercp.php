@@ -110,6 +110,9 @@ $breadcrumb_map = [
     'do_2fa'            => $lang->usercp['nav_2fa'],
     'passkey'           => $lang->usercp['nav_passkey'],
     'do_passkey'        => $lang->usercp['nav_passkey'],
+    'logins'            => $lang->usercp['sec_logins'] ?? 'Sign-in history',
+    'notifications'     => $lang->usercp['sec_notify'] ?? 'Notifications',
+    'do_notifications'  => $lang->usercp['sec_notify'] ?? 'Notifications',
 ];
 
 if (isset($breadcrumb_map[$artcore->input['action']])) {
@@ -230,6 +233,10 @@ if ($artcore->input['action'] === 'do_options' && $artcore->request_method === '
             'pmnotice'           => $artcore->get_input('pmnotice', ArtCore::INPUT_INT),
             'pmnotify'           => $artcore->get_input('pmnotify', ArtCore::INPUT_INT),
             'receivepms'         => $artcore->get_input('receivepms', ArtCore::INPUT_INT),
+            // Галочка есть только при включённой настройке сайта, иначе оставляем как было
+            'receivefrombuddy'   => (int)($allowbuddyonly ?? 0) === 1
+                ? $artcore->get_input('receivefrombuddy', ArtCore::INPUT_INT)
+                : (int)($artcore->user['receivefrombuddy'] ?? 0),
             'notifs'             => $notifs,
         ],
     ]);
@@ -1727,7 +1734,7 @@ if ($artcore->input['action'] === 'bookmarks') {
     $multipage  = multipage($total, $perpage, $page, 'usercp.php?action=bookmarks');
 
     $query = $db->sql_query_prepared(
-        'SELECT b.*, t.name, t.added, t.seeders, t.leechers, t.t_image FROM bookmarks b LEFT JOIN torrents t ON t.id=b.torrentid WHERE b.userid=? LIMIT ?,?',
+        'SELECT b.*, t.name, t.added, t.seeders, t.leechers, t.t_image FROM bookmarks b LEFT JOIN torrents t ON t.id=b.torrentid WHERE b.userid=? ORDER BY b.id DESC LIMIT ?,?',
         [$uid, $start, $perpage]
     );
 
@@ -3257,6 +3264,7 @@ if (!$artcore->input['action']) {
             . '<i class="fa-solid ' . $icon . ' st-kpi__bg" aria-hidden="true"></i></' . $tag . '>';
     };
 
+    require_once INC_PATH . '/functions_ucp_security.php';
     // ucp-home.css — после ucp_open(): должен идти позже st-ui.css
     echo ucp_open('fa-house', 'primary', $lang->usercp['user_cp'])
         . '<link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/ucp-home.css?ver=1">'
@@ -3294,6 +3302,7 @@ if (!$artcore->input['action']) {
                 'userhistory.php?action=viewcomments&amp;id=' . (int)$artcore->user['id'])
         .   $home_kpi('fa-coins', 'warning', (string)$bonus, $home_lbl($lang->usercp['bpoints']), '', 'mybonus.php')
         . '</div>'
+        . ucp_security_html((int)$artcore->user['id'])
 
         . '</div>'
         . ucp_close();
@@ -3682,6 +3691,74 @@ if ($artcore->input['action'] === 'passkey') {
 
 
 // ══════════════════════════════════════════════════════════════════════════
+// ACTION: logins — история входов
+// ══════════════════════════════════════════════════════════════════════════
+if ($artcore->input['action'] === 'logins') {
+    require_once INC_PATH . '/functions_loginattemptcheck.php';
+    require_once INC_PATH . '/functions_ucp_security.php';
+
+    stdhead(ucps_l('sec_logins', 'Sign-in history'));
+    build_breadcrumb();
+    echo ucp_open('fa-clock-rotate-left', 'primary', ucps_l('sec_logins', 'Sign-in history'), ucps_l('hint_logins', 'When and from where your account was opened'))
+        . ucp_logins_html((int)$artcore->user['id'])
+        . ucp_close();
+    stdfoot();
+    exit;
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// ACTION: do_notifications / notifications — что показывать в колокольчике
+// ══════════════════════════════════════════════════════════════════════════
+if (in_array($artcore->input['action'], ['do_notifications', 'notifications'], true)) {
+    require_once INC_PATH . '/functions_notify.php';
+    require_once INC_PATH . '/functions_ucp_security.php';
+
+    if (!notify_off_ready()) {
+        stderr('Run sql/notify_off.sql first.');
+    }
+
+    if ($artcore->input['action'] === 'do_notifications' && $artcore->request_method === 'post') {
+        verify_post_check($artcore->get_input('my_post_key'));
+        $on  = array_map('strval', $artcore->get_input('notify', ArtCore::INPUT_ARRAY));
+        $off = array_diff(array_keys(notify_groups()), $on);
+        $db->sql_query_prepared(
+            "UPDATE users SET notify_off = ? WHERE id = ?",
+            [implode('', array_map(static fn(string $g): string => '[' . $g . ']', $off)), (int)$artcore->user['id']]
+        );
+        redirect('usercp.php?action=notifications', ucps_l('flash_notify_saved', 'Notification settings saved.'));
+    }
+
+    $is_off = (string)($artcore->user['notify_off'] ?? '');
+    $rows   = '';
+    foreach (notify_groups() as $key => $g) {
+        $rows .= '<label class="st-dev mb-0" for="nf_' . $key . '" style="cursor:pointer">'
+            . '<span class="st-ico st-soft-' . $g['tone'] . '"><i class="fa-solid ' . $g['icon'] . '"></i></span>'
+            . '<span class="st-dev__body"><span class="st-dev__name d-block">' . ucps_l('nf_' . $key, $g['name']) . '</span>'
+            . '<span class="st-meta d-block">' . ucps_l('nf_' . $key . '_hint', $g['hint']) . '</span></span>'
+            . '<span class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" role="switch" name="notify[]" id="nf_' . $key . '" value="' . $key . '"'
+            . (str_contains($is_off, '[' . $key . ']') ? '' : ' checked') . '></span></label>';
+    }
+
+    stdhead(ucps_l('sec_notify', 'Notifications'));
+    build_breadcrumb();
+    echo ucp_open('fa-bell', 'warning', ucps_l('sec_notify', 'Notifications'), ucps_l('hint_notify', 'Choose what the bell tells you about'))
+        . '<form action="usercp.php" method="post">'
+        . '<input type="hidden" name="my_post_key" value="' . $artcore->post_code . '" />'
+        . '<input type="hidden" name="action" value="do_notifications" />'
+        . '<div class="st-card st-form-card">'
+        .   '<div class="st-card__head"><span class="st-ico st-soft-warning"><i class="fa-solid fa-bell"></i></span><span>' . ucps_l('sec_notify_bell', 'The bell in the header') . '</span></div>'
+        .   $rows
+        . '</div>'
+        . '<p class="st-hint"><i class="fa-solid fa-circle-info"></i>' . ucps_l('hint_notify_always', 'System messages and warnings always come. Private messages are set up in <a href="usercp.php?action=options">Options</a>.') . '</p>'
+        . '<div class="st-submitbar justify-content-end">'
+        .   '<button type="submit" class="btn btn-primary st-pill"><i class="fa-solid fa-floppy-disk me-2"></i>' . ucps_l('btn_notify_save', 'Save') . '</button>'
+        . '</div></form>'
+        . ucp_close();
+    stdfoot();
+    exit;
+}
+
+// ══════════════════════════════════════════════════════════════════════════
 // ACTION: do_sessions — log out everywhere (reset current session)
 // ══════════════════════════════════════════════════════════════════════════
 if ($artcore->input['action'] === 'do_sessions' && $artcore->request_method === 'post') {
@@ -3751,29 +3828,8 @@ if ($artcore->input['action'] === 'sessions') {
     build_breadcrumb();
 
     // UA → [браузер, ОС, иконка] для списка известных устройств
-    $parse_ua = static function (string $ua) use ($lang): array {
-        $b = $lang->usercp['lbl_unknown_browser'];
-        if (preg_match('/Edg\/([\d.]+)/i', $ua, $m))         { $b = 'Microsoft Edge ' . $m[1]; }
-        elseif (preg_match('/OPR\/([\d.]+)/i', $ua, $m))     { $b = 'Opera ' . $m[1]; }
-        elseif (preg_match('/Firefox\/([\d.]+)/i', $ua, $m)) { $b = 'Firefox ' . $m[1]; }
-        elseif (preg_match('/Chrome\/([\d.]+)/i', $ua, $m))  { $b = 'Chrome ' . $m[1]; }
-        elseif (preg_match('/Version\/([\d.]+).*Safari/i', $ua, $m)) { $b = 'Safari ' . $m[1]; }
-        elseif (preg_match('/Safari\/([\d.]+)/i', $ua, $m))  { $b = 'Safari ' . $m[1]; }
-
-        $o = $lang->usercp['lbl_unknown_os'];
-        if (str_contains($ua, 'Windows NT 10.0'))      { $o = 'Windows 10/11'; }
-        elseif (str_contains($ua, 'Windows NT 6.3'))   { $o = 'Windows 8.1'; }
-        elseif (str_contains($ua, 'Windows NT 6.1'))   { $o = 'Windows 7'; }
-        elseif (str_contains($ua, 'Windows'))          { $o = 'Windows'; }
-        elseif (str_contains($ua, 'Android'))          { $o = 'Android'; }
-        elseif (preg_match('/iPhone|iPad|iPod/', $ua)) { $o = 'iOS'; }
-        elseif (str_contains($ua, 'Mac OS X'))         { $o = 'macOS'; }
-        elseif (str_contains($ua, 'Linux'))            { $o = 'Linux'; }
-
-        $i = ($o === 'Android' || $o === 'iOS') ? 'fa-mobile-screen' : 'fa-desktop';
-
-        return [$b, $o, $i];
-    };
+    require_once INC_PATH . '/functions_ucp_security.php';
+    $parse_ua = static fn(string $ua): array => ucp_parse_ua($ua);
 
     // Место по IP спрашивается у внешнего сервиса: каждый адрес один раз и не больше пяти за страницу
     $places  = [];

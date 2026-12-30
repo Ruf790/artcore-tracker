@@ -34,6 +34,13 @@ $language['forumdisplay'] = array
     'lbl_guests_browsing' => '{1} Guest(s)',
     'lbl_invis_browsing' => '{1} Invisible User(s)',
     'lbl_clear_stored_password' => 'Clear stored forum password',
+    'lbl_threads_count' => '{1} threads',
+    'lbl_views' => 'Views',
+    'lbl_sort_by' => 'Sort by',
+    'lbl_sticky' => 'Sticky',
+    'lbl_announcement' => 'Announcement',
+    'lbl_unapproved' => 'Unapproved',
+    'lbl_inline_mod' => 'Moderation',
 
 // ── Buttons / links ──
     'btn_post_thread' => 'Post Thread',
@@ -58,6 +65,7 @@ $language['forumdisplay'] = array
     'tip_unapproved_one' => 'There is currently 1 unapproved post in this thread.',
     'tip_unapproved_many' => 'There are currently {1} unapproved posts in this thread.',
     'tip_rss_latest' => 'Latest Threads in {1}',
+    'tip_select_all' => 'Select all',
 
 // ── Thread status icons (spaces are intentional: labels are concatenated) ──
     'tip_icon_dot' => 'Contains posts by you. ',

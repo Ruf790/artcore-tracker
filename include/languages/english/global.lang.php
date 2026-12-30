@@ -869,6 +869,35 @@ You do not have permission to access this page. This could be because of one of 
 // ── Forum: copy button of code blocks, local drafts (autosave.js) ──
 'new_replies'        => 'New replies: {1}',
 'new_replies_show'   => 'Show',
+
+// ── Forum: user card, thread filter, author's posts ──
+'card_online'          => 'Online now',
+'card_last_seen'       => 'Last seen',
+'card_hidden'          => 'This profile is hidden',
+'card_ratio'           => 'ratio',
+'card_posts'           => 'posts',
+'card_joined'          => 'joined',
+'card_pm'              => 'Message',
+'card_profile'         => 'Profile',
+'fd_show'              => 'Show',
+'fd_show_all'          => 'All',
+'fd_show_unanswered'   => 'Unanswered',
+'fd_show_unsolved'     => 'Not solved',
+'fd_show_empty_title'  => 'Nothing here',
+'fd_show_empty_hint'   => 'No threads match this filter.',
+'th_only_author'       => 'Author only',
+'th_all_posts'         => 'All posts',
+
+// ── Profile: friends ──
+'pf_friends'           => 'Friends',
+'pf_friends_mutual'    => 'mutual',
+'pf_friend_mutual'     => 'Mutual friend',
+'pf_friends_all'       => 'Show all',
+'pf_friends_empty'     => 'No friends yet. Open a profile and press the button that adds to friends.',
+
+// ── User CP menu, bell ──
+'ucp_nav_logins'       => 'Sign-in history',
+'ucp_nav_notify'       => 'Notifications',
 'similar_hint'       => 'Similar threads already exist:',
 'save_draft'         => 'Save as Draft',
 'insert_into_post'   => 'Insert Into Post',

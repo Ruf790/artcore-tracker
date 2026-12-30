@@ -109,6 +109,7 @@ function handleXmlHttpAction(): void
 
     match ($artcore->input['action']) {
         'get_users' => handleGetUsers(),
+        'user_card' => handleUserCard(),
         'get_multiquoted' => handleGetMultiquoted(),
         'edit_post' => handleEditPost(),
         'edit_subject' => handleEditSubject(),
@@ -494,6 +495,22 @@ function handleGetUsers(): void
     }
 
     echo json_encode($data);
+    exit;
+}
+
+/**
+ * User card on hover over a nickname (include/functions_usercard.php, scripts/user_card.js)
+ */
+function handleUserCard(): void
+{
+    global $artcore, $charset;
+
+    // Guests cannot open profiles, so they get no cards either
+    xmlhttp_require_login();
+
+    require_once INC_PATH . '/functions_usercard.php';
+    header("Content-type: application/json; charset={$charset}");
+    echo json_encode(['html' => user_card_html($artcore->get_input('uid', ArtCore::INPUT_INT))]);
     exit;
 }
 

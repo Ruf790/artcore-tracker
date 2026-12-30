@@ -34,6 +34,13 @@ $language['forumdisplay'] = array
     'lbl_guests_browsing' => 'Гостей: {1}',
     'lbl_invis_browsing' => 'Скрытых пользователей: {1}',
     'lbl_clear_stored_password' => 'Удалить сохранённый пароль раздела',
+    'lbl_threads_count' => 'Тем: {1}',
+    'lbl_views' => 'Просмотров',
+    'lbl_sort_by' => 'Сортировка',
+    'lbl_sticky' => 'Закреплена',
+    'lbl_announcement' => 'Объявление',
+    'lbl_unapproved' => 'Не одобрена',
+    'lbl_inline_mod' => 'Модерация',
 
 // ── Buttons / links ──
     'btn_post_thread' => 'Создать тему',
@@ -58,6 +65,7 @@ $language['forumdisplay'] = array
     'tip_unapproved_one' => 'В теме 1 неодобренное сообщение.',
     'tip_unapproved_many' => 'Неодобренных сообщений в теме: {1}.',
     'tip_rss_latest' => 'Последние темы в разделе {1}',
+    'tip_select_all' => 'Выбрать все',
 
 // ── Thread status icons (spaces are intentional: labels are concatenated) ──
     'tip_icon_dot' => 'Есть ваши сообщения. ',

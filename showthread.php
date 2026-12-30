@@ -448,12 +448,25 @@ if ($poll) {
     }
 }
 
+// ─── «Только автор»: в теме остаются посты того, кто её создал ────────────────
+
+$author_uid  = (int)$thread['uid'];
+$only_author = $author_uid > 0 && $artcore->get_input('author', ArtCore::INPUT_INT) === 1;
+if ($only_author && $pid > 0) {
+    // Ссылка на чужой пост важнее отбора: показываем обычную тему
+    $target = get_post($pid);
+    $only_author = !empty($target) && (int)$target['uid'] === $author_uid;
+}
+$author_sql = $only_author ? " AND p.uid = {$author_uid}" : '';
+
 // ─── Navigation ───────────────────────────────────────────────────────────────
 
 $next_oldest_link = get_thread_link($tid, 0, "nextoldest");
 $next_newest_link = get_thread_link($tid, 0, "nextnewest");
 
-mark_thread_read($tid, (int)$fid);
+if (!$only_author) {   // чужие ответы ещё не показаны — тема не прочитана
+    mark_thread_read($tid, (int)$fid);
+}
 
 // ─── New thread / reply buttons ───────────────────────────────────────────────
 
@@ -560,7 +573,7 @@ if (!empty($artcore->input['pid'])) {
         // Позиция поста с учётом сортировки dateline, pid (индекс tid_dateline_pid)
         $query  = $db->sql_query_prepared(
             "SELECT COUNT(*) AS count FROM posts p
-             WHERE p.tid = ? AND (p.dateline < ? OR (p.dateline = ? AND p.pid <= ?)) {$visibleonly_p}",
+             WHERE p.tid = ? AND (p.dateline < ? OR (p.dateline = ? AND p.pid <= ?)) {$visibleonly_p}{$author_sql}",
             [$tid, (int)$post['dateline'], (int)$post['dateline'], (int)$post['pid']]
         );
         $result = (int)$db->fetch_field($query, "count");
@@ -586,6 +599,10 @@ if ($is_mod) {
 $thread['replies'] = max(0, $replies);
 
 $postcount = $thread['replies'] + 1;
+if ($only_author) {
+    $query     = $db->sql_query_prepared("SELECT COUNT(*) AS c FROM posts p WHERE p.tid = ? {$visibleonly_p}{$author_sql}", [$tid]);
+    $postcount = max(1, (int)$db->fetch_field($query, 'c'));
+}
 $pages     = max(1, (int)ceil($postcount / $perpage));
 if ($artcore->get_input('page') === "last") {
     $page = $pages;
@@ -610,7 +627,8 @@ if ($artcore->seo_support) {
     }
 }
 
-$multipage = multipage($postcount, $perpage, $page, str_replace("{tid}", (string)$tid, THREAD_URL_PAGED . $highlight));
+$author_param = $only_author ? ($artcore->seo_support && $highlight === '' ? '?' : '&amp;') . 'author=1' : '';
+$multipage = multipage($postcount, $perpage, $page, str_replace("{tid}", (string)$tid, THREAD_URL_PAGED . $highlight . $author_param));
 
 // ─── Fetch & build posts ──────────────────────────────────────────────────────
 // Один запрос вместо двух (pid-список + IN): индекс tid_dateline_pid отдаёт
@@ -623,7 +641,7 @@ $query = $db->sql_query_prepared(
      FROM posts p
      LEFT JOIN users u  ON (u.id = p.uid)
      LEFT JOIN users eu ON (eu.id = p.edituid)
-     WHERE p.tid = ? {$visibleonly_p}
+     WHERE p.tid = ? {$visibleonly_p}{$author_sql}
      ORDER BY p.dateline, p.pid
      LIMIT {$start}, {$perpage}",
     [$tid]
@@ -637,6 +655,22 @@ if (!$pid_list) {
 }
 if (empty($pid)) {
     $pid = $pid_list[0];
+}
+
+// Номера постов (#14) остаются настоящими, как в полной теме
+$post_numbers = [];
+if ($only_author) {
+    $pid_placeholders = implode(',', array_fill(0, count($pid_list), '?'));
+    $query = $db->sql_query_prepared(
+        "SELECT n.pid, n.num FROM (
+             SELECT p.pid, ROW_NUMBER() OVER (ORDER BY p.dateline, p.pid) AS num
+             FROM posts p WHERE p.tid = ? {$visibleonly_p}
+         ) n WHERE n.pid IN ({$pid_placeholders})",
+        array_merge([$tid], $pid_list)
+    );
+    while ($row = $db->fetch_array($query)) {
+        $post_numbers[(int)$row['pid']] = (int)$row['num'];
+    }
 }
 
 $attachcache = [];
@@ -692,6 +726,9 @@ foreach ($post_rows as $row_no => $post) {
     if ($thread['firstpost'] == $post['pid'] && $thread['visible'] == 0) {
         $post['visible'] = 0;
     }
+    if (isset($post_numbers[(int)$post['pid']])) {
+        $postcounter = $post_numbers[(int)$post['pid']] - 1;   // build_postbit() прибавит единицу
+    }
     $posts .= build_postbit($post);
     // Копия ответа под первым постом; если он и так следующий, копия не нужна
     if ($is_first && $answer && (int)($post_rows[$row_no + 1]['pid'] ?? 0) !== (int)$answer['pid'] && empty($ignored_users[(int)$answer['uid']])) {
@@ -704,7 +741,8 @@ unset($post_rows);
 // ─── Quick reply ──────────────────────────────────────────────────────────────
 
 $quickreply    = '';
-$canQuickReply = $forumpermissions['canpostreplys'] != 0
+$canQuickReply = !$only_author   // в отборе чужие ответы не видны; кнопка «Ответить» остаётся
+    && $forumpermissions['canpostreplys'] != 0
     && ($thread['closed'] != 1 || $is_mod)
     && $forum['open'] != 0
     && ($thread['uid'] == $artcore->user['id'] || empty($forumpermissions['canonlyreplyownthreads']));
@@ -819,6 +857,16 @@ if ($cur_uid) {
 }
 
 
+// ─── Кнопка «Только автор» ────────────────────────────────────────────────────
+
+$author_button = '';
+if ($author_uid > 0 && ($only_author || $thread['replies'] > 0)) {
+    $author_url    = get_thread_link($tid) . ($only_author ? '' : ($artcore->seo_support ? '?' : '&amp;') . 'author=1');
+    $author_label  = $only_author ? ($lang->global['th_all_posts'] ?? 'All posts') : ($lang->global['th_only_author'] ?? 'Author only');
+    $author_button = '<a class="btn btn-outline-secondary st-pill" href="' . $author_url . '">'
+        . '<i class="fa-solid ' . ($only_author ? 'fa-comments' : 'fa-user-pen') . ' me-1"></i>' . $author_label . '</a>';
+}
+
 // ─── Users browsing ───────────────────────────────────────────────────────────
 $usersbrowsing = '';
 if ($browsingthisthread != 0) {
@@ -892,6 +940,8 @@ stdhead($thread['subject']);
 
 echo '<link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/st-ui.css?ver=4">';
 echo '<link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/showthread.css?ver=41">';
+require_once INC_PATH . '/functions_usercard.php';
+echo user_card_assets();   // карточка при наведении на ник
 echo '<script src="' . $BASEURL . '/scripts/ignor.js"></script>';
 echo '<script src="' . $BASEURL . '/scripts/showthread.js?ver=8"></script>';
 
@@ -986,10 +1036,10 @@ $rating_html = '
 
 $thread_head = render_thread_head($thread, $forum, $test, $lang);
 
-echo render_showthread($thread, $thread_head, $multipage, $addremovesubscription, $newreply, $pollbox, $rating_html, $posts, $quickreply, $search_thread, $next_oldest_link, $next_newest_link, $addpoll, $printthread, $sendthread, $moderationoptions, $usersbrowsing, $lang, $BASEURL, $tid, render_report_modal($cur_uid), render_similar_threads(similar_threads($reply_subject_raw, $tid), $lang));
+echo render_showthread($thread, $thread_head, $multipage, $author_button . ' ' . $addremovesubscription, $newreply, $pollbox, $rating_html, $posts, $quickreply, $search_thread, $next_oldest_link, $next_newest_link, $addpoll, $printthread, $sendthread, $moderationoptions, $usersbrowsing, $lang, $BASEURL, $tid, render_report_modal($cur_uid), render_similar_threads(similar_threads($reply_subject_raw, $tid), $lang));
 
-// Новые ответы: только на последней странице, на остальных добавлять их некуда
-if ($page === $pages) {
+// Новые ответы: только на последней странице, на остальных добавлять их некуда (и не в отборе «Только автор»)
+if ($page === $pages && !$only_author) {
     echo '<script src="' . $BASEURL . '/scripts/new_replies.js?ver=1" data-tid="' . $tid . '" data-text="' . htmlspecialchars((string)$lang->global['new_replies']) . '" data-show="' . htmlspecialchars((string)$lang->global['new_replies_show']) . '" data-last-url="' . get_thread_link($tid, 0, 'lastpost') . '" data-page-url="' . get_thread_link($tid, $page) . '"></script>';
 }
 stdfoot();

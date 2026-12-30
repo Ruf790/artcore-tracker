@@ -870,6 +870,35 @@ $language['global'] = array(
 // ── Forum: copy button of code blocks, local drafts (autosave.js) ──
 'new_replies'        => 'Новых ответов: {1}',
 'new_replies_show'   => 'Показать',
+
+// ── Forum: user card, thread filter, author's posts ──
+'card_online'          => 'Сейчас в сети',
+'card_last_seen'       => 'Был(а) в сети',
+'card_hidden'          => 'Профиль скрыт',
+'card_ratio'           => 'рейтинг',
+'card_posts'           => 'постов',
+'card_joined'          => 'на сайте с',
+'card_pm'              => 'ЛС',
+'card_profile'         => 'Профиль',
+'fd_show'              => 'Показать',
+'fd_show_all'          => 'Все',
+'fd_show_unanswered'   => 'Без ответа',
+'fd_show_unsolved'     => 'Не решено',
+'fd_show_empty_title'  => 'Здесь пусто',
+'fd_show_empty_hint'   => 'Под этот фильтр не подходит ни одна тема.',
+'th_only_author'       => 'Только автор',
+'th_all_posts'         => 'Все посты',
+
+// ── Profile: friends ──
+'pf_friends'           => 'Друзья',
+'pf_friends_mutual'    => 'общих',
+'pf_friend_mutual'     => 'Общий друг',
+'pf_friends_all'       => 'Показать всех',
+'pf_friends_empty'     => 'Друзей пока нет. Откройте чей-нибудь профиль и нажмите «Добавить в друзья».',
+
+// ── User CP menu, bell ──
+'ucp_nav_logins'       => 'История входов',
+'ucp_nav_notify'       => 'Уведомления',
 'similar_hint'       => 'Похожие темы уже есть:',
 'save_draft'         => 'Сохранить черновик',
 'insert_into_post'   => 'Вставить в сообщение',

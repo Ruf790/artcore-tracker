@@ -92,6 +92,61 @@ function notify_types(): array
     ];
 }
 
+/**
+ * Groups a user can switch off in usercp.php?action=notifications (users.notify_off: "[reactions][bonus]").
+ * Types that are in no group (system, claim_warning) always come.
+ * name / hint = English fallbacks of the nf_* keys in usercp.lang.php.
+ */
+function notify_groups(): array
+{
+    return [
+        'comments'  => ['icon' => 'fa-comment',      'tone' => 'primary', 'name' => 'Comments on my torrents', 'hint' => 'New comments and ratings of what you uploaded', 'types' => ['torrent_comment', 'rating']],
+        'replies'   => ['icon' => 'fa-reply',        'tone' => 'info',    'name' => 'Replies and quotes', 'hint' => 'In comments, on the forum and in the chat', 'types' => ['comment_reply', 'post_quote', 'thread_reply', 'chat_reply']],
+        'mentions'  => ['icon' => 'fa-at',           'tone' => 'warning', 'name' => 'Mentions', 'hint' => 'Someone wrote @your_name', 'types' => ['mention', 'chat_mention']],
+        'dm'        => ['icon' => 'fa-envelope',     'tone' => 'primary', 'name' => 'Private chat messages', 'hint' => 'Private dialogs in the chat', 'types' => ['chat_dm']],
+        'threads'   => ['icon' => 'fa-comments',     'tone' => 'success', 'name' => 'Subscribed threads', 'hint' => 'New replies in threads you follow', 'types' => ['thread_subscription']],
+        'solved'    => ['icon' => 'fa-circle-check', 'tone' => 'success', 'name' => 'Best answer', 'hint' => 'Your post was chosen as the best answer', 'types' => ['post_solved']],
+        'reactions' => ['icon' => 'fa-face-smile',   'tone' => 'warning', 'name' => 'Reactions', 'hint' => 'Smilies on your posts, comments and messages', 'types' => ['reaction', 'reaction_post', 'reaction_chat']],
+        'torrents'  => ['icon' => 'fa-file-circle-plus', 'tone' => 'success', 'name' => 'New torrents', 'hint' => 'In the categories you are subscribed to', 'types' => ['new_torrent']],
+        'requests'  => ['icon' => 'fa-gift',         'tone' => 'info',    'name' => 'Requests and offers', 'hint' => 'Filled requests, uploaded offers and comments on them', 'types' => ['request_filled', 'request_vote_filled', 'request_comment', 'offer_uploaded', 'offer_comment']],
+        'seeding'   => ['icon' => 'fa-seedling',     'tone' => 'success', 'name' => 'Seeding', 'hint' => 'Requests to come back to seeding, claims', 'types' => ['reseed', 'reseed_multi', 'claim', 'claim_settled']],
+        'bonus'     => ['icon' => 'fa-coins',        'tone' => 'warning', 'name' => 'Bonus points', 'hint' => 'Points given to you', 'types' => ['bonus']],
+    ];
+}
+
+/** Group of a type; '' — the type cannot be switched off */
+function notify_group_of(string $type): string
+{
+    static $map = null;
+    if ($map === null) {
+        $map = [];
+        foreach (notify_groups() as $key => $g) {
+            $map += array_fill_keys($g['types'], $key);
+        }
+    }
+    return $map[$type] ?? '';
+}
+
+/** Is sql/notify_off.sql run? Without the column everything comes, as before. */
+function notify_off_ready(): bool
+{
+    global $db, $artcore;
+    static $ready = null;
+    return $ready ??= array_key_exists('notify_off', (array)($artcore->user ?? [])) || $db->field_exists('notify_off', 'users');
+}
+
+/** Did the user switch this type off? */
+function notify_is_off(int $uid, string $type): bool
+{
+    global $db;
+    $group = notify_group_of($type);
+    if ($group === '' || !notify_off_ready()) {
+        return false;
+    }
+    $q = $db->sql_query_prepared('SELECT notify_off FROM users WHERE id = ?', [$uid]);
+    return $q && str_contains((string)$db->fetch_field($q, 'notify_off'), '[' . $group . ']');
+}
+
 /** Lazy-load the lang section (the bell is printed on pages that never load it). */
 function notify_lang(): array
 {
@@ -130,7 +185,7 @@ function notify(int $uid, string $type, int $actor = 0, int $ref = 0, array $arg
     global $db;
 
     $types = notify_types();
-    if ($uid <= 0 || !isset($types[$type]) || ($actor > 0 && $actor === $uid)) {
+    if ($uid <= 0 || !isset($types[$type]) || ($actor > 0 && $actor === $uid) || notify_is_off($uid, $type)) {
         return false;
     }
 
@@ -172,6 +227,13 @@ function notify_where(string $where, array $params, string $type, int $actor = 0
     global $db;
     if (!isset(notify_types()[$type])) {
         return;
+    }
+    // Without those who switched this type off
+    $group = notify_group_of($type);
+    if ($group !== '' && notify_off_ready()) {
+        $where    = "({$where}) AND LOCATE(?, notify_off) = 0";
+        $params   = array_values($params);
+        $params[] = '[' . $group . ']';
     }
     $argsJson = json_encode(array_map('strval', array_values($args)), JSON_UNESCAPED_UNICODE);
     $db->sql_query_prepared(
@@ -616,13 +678,14 @@ function notify_js_lang(): array
 /** Bell + dropdown for the header. Prints nothing for guests. */
 function notify_bell_html(): string
 {
-    global $BASEURL, $artcore;
+    global $BASEURL, $artcore, $lang;
 
     if (empty($artcore->user['id'])) {
         return '';
     }
 
     $L      = notify_lang();
+    $tip    = (string)($lang->global['ucp_nav_notify'] ?? 'Notifications');
     $e      = fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $unread = notify_unread_count((int)$artcore->user['id']);
     $badge  = $unread > 99 ? '99+' : (string)$unread;
@@ -647,9 +710,12 @@ function notify_bell_html(): string
     <div class="dropdown-menu dropdown-menu-end ags-notif-menu">
         <div class="ags-notif-head">
             <strong>{$e($L['sec_notifications'])}</strong>
-            <button type="button" class="ags-notif-markall" id="agsNotifMarkAll">
-                <i class="fa-solid fa-check-double me-1"></i>{$e($L['btn_mark_all'])}
-            </button>
+            <span class="d-flex align-items-center gap-3">
+                <button type="button" class="ags-notif-markall" id="agsNotifMarkAll">
+                    <i class="fa-solid fa-check-double me-1"></i>{$e($L['btn_mark_all'])}
+                </button>
+                <a class="ags-notif-markall" href="{$e($base . '/usercp.php?action=notifications')}" title="{$e($tip)}" aria-label="{$e($tip)}"><i class="fa-solid fa-gear"></i></a>
+            </span>
         </div>
         <div class="ags-notif-list" id="agsNotifList">
             <div class="ags-notif-empty">{$e($L['lbl_loading'])}</div>

@@ -324,6 +324,8 @@ echo '
 
 echo '<link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/st-ui.css?ver=62">';
 echo '<link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/index2.css?ver=13">';
+require_once INC_PATH . '/functions_usercard.php';
+echo user_card_assets();   // карточка при наведении на ник
 echo '<script src="' . $BASEURL . '/scripts/forum.js?ver=2" data-cookie="' . htmlspecialchars_uni((string)$cookieprefix) . 'collapsed"></script>';
 
 echo '<div class="container-md st-page fx-page">'

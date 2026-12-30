@@ -1,0 +1,62 @@
+/* =============================================================================
+   usercard.css — карточка пользователя при наведении на ник (scripts/user_card.js).
+   Карточка лежит прямо в <body>, поэтому правила идут от .uc, а не от .st-page.
+   Цвета — переменные Bootstrap, тёмная тема работает сама.
+   ============================================================================= */
+
+.uc {
+  position: absolute; z-index: 1040; width: 20.5rem; max-width: calc(100vw - 1rem);
+  background: var(--bs-body-bg); color: var(--bs-body-color);
+  border: 1px solid var(--bs-border-color); border-radius: .9rem;
+  box-shadow: 0 .9rem 2.4rem rgba(0, 0, 0, .22);
+  animation: uc-in .14s ease-out;
+}
+@keyframes uc-in { from { opacity: 0; transform: translateY(.3rem); } }
+@media (prefers-reduced-motion: reduce) { .uc { animation: none; } }
+
+/* «мостик» над щелью между ником и карточкой: мышка доходит до кнопок */
+.uc::after { content: ""; position: absolute; left: 0; right: 0; height: .7rem; top: -.7rem; }
+.uc--up::after { top: auto; bottom: -.7rem; }
+
+.uc-top {
+  display: flex; align-items: center; gap: .85rem; padding: .95rem 1rem;
+  background: var(--bs-tertiary-bg); border-radius: .85rem .85rem 0 0;
+}
+.uc-avabox { position: relative; flex: 0 0 auto; }
+.uc-ava { display: block; width: 4rem; height: 4rem; border-radius: .8rem; object-fit: cover; }
+.uc-ava--none {
+  display: grid; place-items: center; font-size: 1.6rem;
+  background: var(--bs-secondary-bg); color: var(--bs-secondary-color);
+}
+.uc-dot {
+  position: absolute; right: -.25rem; bottom: -.25rem; width: 1rem; height: 1rem; border-radius: 50%;
+  background: var(--bs-success); border: 3px solid var(--bs-tertiary-bg);
+}
+.uc-who { min-width: 0; }
+.uc-name { font-size: 1.12rem; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; color: var(--bs-emphasis-color); }
+.uc-group {
+  display: inline-block; margin-top: .25rem; padding: .08rem .6rem; border-radius: 999px;
+  font-size: .74rem; font-weight: 600;
+  background: var(--bs-primary-bg-subtle); color: var(--bs-primary-text-emphasis);
+}
+.uc-state { margin-top: .3rem; font-size: .8rem; color: var(--bs-secondary-color); }
+.uc-state--on { color: var(--bs-success-text-emphasis); }
+
+.uc-stats { display: grid; grid-template-columns: repeat(3, 1fr); padding: .8rem .5rem; text-align: center; }
+.uc-stats > div + div { border-left: 1px solid var(--bs-border-color-translucent); }
+.uc-stats b { display: block; font-size: 1.08rem; color: var(--bs-emphasis-color); }
+.uc-stats span { font-size: .75rem; color: var(--bs-secondary-color); }
+.uc-stats .uc-good { color: var(--bs-success-text-emphasis); }
+.uc-stats .uc-warn { color: var(--bs-warning-text-emphasis); }
+.uc-stats .uc-bad  { color: var(--bs-danger-text-emphasis); }
+
+.uc-hidden { padding: .9rem 1rem; font-size: .88rem; color: var(--bs-secondary-color); }
+.uc-hidden i { margin-right: .5rem; }
+
+.uc-buttons { display: flex; gap: .5rem; padding: 0 .9rem .9rem; }
+.uc-buttons .btn { flex: 1 1 0; border-radius: 999px; font-weight: 600; }
+.uc-buttons i { margin-right: .4rem; }
+.uc-btn, .uc-btn:hover {
+  background: var(--bs-tertiary-bg); color: var(--bs-emphasis-color); border: 1px solid var(--bs-border-color);
+}
+.uc-btn:hover { background: var(--bs-secondary-bg); }

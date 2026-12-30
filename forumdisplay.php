@@ -404,6 +404,22 @@ $tprefix = $artcore->get_input('prefix', ArtCore::INPUT_INT);
     default        => ['', ''],
 };
 
+// ─── Фильтр «Без ответа» / «Не решено» ───────────────────────────────────────
+// Закреплённые, закрытые и перенесённые темы сюда не попадают: ответа в них не ждут
+$tshow = $artcore->get_input('show');
+$showsql2 = match ($tshow) {
+    'unanswered' => "AND t.replies = 0",
+    // Отметка действует, пока лучший ответ на месте и одобрен (как у значка «Решено»)
+    'unsolved'   => "AND NOT EXISTS (SELECT 1 FROM posts sp WHERE sp.pid = t.solved_pid AND sp.tid = t.tid AND sp.visible = 1 AND sp.pid <> t.firstpost)",
+    default      => '',
+};
+if ($showsql2 !== '') {
+    $showsql2 .= " AND t.sticky = 0 AND t.closed <> '1' AND t.closed NOT LIKE 'moved|%'";
+} else {
+    $tshow = '';
+}
+$showparam = $tshow !== '' ? '&amp;show=' . $tshow : '';
+
 // ─── Порядок сортировки ───────────────────────────────────────────────────────
 if (!isset($artcore->input['order']) && !empty($foruminfo['defaultsortorder'])) {
     $artcore->input['order'] = $foruminfo['defaultsortorder'];
@@ -455,8 +471,8 @@ $string  = ($artcore->seo_support ?? false) ? '?' : '&amp;';
 
 $artcore->input['page'] = $artcore->get_input('page', ArtCore::INPUT_INT);
 $sorturl = ($artcore->input['page'] > 1)
-    ? get_forum_link($fid, $artcore->input['page']) . $string . "datecut=$datecut&amp;prefix=$tprefix"
-    : get_forum_link($fid) . $string . "datecut=$datecut&amp;prefix=$tprefix";
+    ? get_forum_link($fid, $artcore->input['page']) . $string . "datecut=$datecut&amp;prefix=$tprefix$showparam"
+    : get_forum_link($fid) . $string . "datecut=$datecut&amp;prefix=$tprefix$showparam";
 
 // ─── Подсчёт тредов ───────────────────────────────────────────────────────────
 $threadcount = 0;
@@ -469,7 +485,7 @@ if (isset($fpermissions['canonlyviewownthreads']) && $fpermissions['canonlyviewo
 }
 
 if ($fpermissions['canviewthreads'] != 0) {
-    if ($useronly === '' && $datecutsql === '' && $prefixsql === '') {
+    if ($useronly === '' && $datecutsql === '' && $prefixsql === '' && $showsql2 === '') {
         $query        = $db->sql_query_prepared(
             "SELECT threads, unapprovedthreads FROM forums WHERE fid = ?",
             [(int)$fid]
@@ -489,7 +505,7 @@ if ($fpermissions['canviewthreads'] != 0) {
         }
     } else {
         $query       = $db->sql_query_prepared(
-            "SELECT COUNT(tid) AS threads FROM threads t WHERE fid = ? $tuseronly $tvisibleonly $datecutsql2 $prefixsql2",
+            "SELECT COUNT(tid) AS threads FROM threads t WHERE fid = ? $tuseronly $tvisibleonly $datecutsql2 $prefixsql2 $showsql2",
             [(int)$fid]
         );
         $threadcount = (int)$db->fetch_field($query, 'threads');
@@ -514,9 +530,10 @@ $upper = min($end, $threadcount);
 // ─── URL страницы ─────────────────────────────────────────────────────────────
 $page_url = str_replace('{fid}', (string)$fid, FORUM_URL_PAGED);
 
-if ($artcore->input['sortby'] || $artcore->input['order'] || ($artcore->input['datecut'] ?? null) || ($artcore->input['prefix'] ?? null)) {
+if ($artcore->input['sortby'] || $artcore->input['order'] || ($artcore->input['datecut'] ?? null) || ($artcore->input['prefix'] ?? null) || $tshow !== '') {
+    // Без ЧПУ в адресе уже есть ?fid=…&page=…, поэтому и первый параметр идёт через &
     $q   = ($artcore->seo_support ?? false) ? '?' : '';
-    $and = '';
+    $and = ($artcore->seo_support ?? false) ? '' : '&';
 
     if ((!empty($foruminfo['defaultsortby']) && $sortby !== $foruminfo['defaultsortby'])
         || (empty($foruminfo['defaultsortby']) && $sortby !== 'lastpost')) {
@@ -533,6 +550,10 @@ if ($artcore->input['sortby'] || $artcore->input['order'] || ($artcore->input['d
     }
     if ($tprefix != 0) {
         $page_url .= "{$q}{$and}prefix={$tprefix}";
+        $q = ''; $and = '&';
+    }
+    if ($tshow !== '') {
+        $page_url .= "{$q}{$and}show={$tshow}";
     }
 }
 
@@ -552,7 +573,7 @@ if ($ismod ?? false) {
 // ─── Объявления ──────────────────────────────────────────────────────────────
 $announcementlist = '';
 
-if ($has_announcements) {
+if ($has_announcements && $tshow === '') {
     $announcements     = '';
     $announcementlimit = '2';
     $limit             = $announcementlimit ? 'LIMIT 0, ' . (int)$announcementlimit : '';
@@ -632,7 +653,7 @@ if ($fpermissions['canviewthreads'] != 0) {
         SELECT t.*, t.username AS threadusername, u.username
         FROM threads t
         LEFT JOIN users u ON (u.id = t.uid)
-        WHERE t.fid = ? $tuseronly $tvisibleonly $datecutsql2 $prefixsql2
+        WHERE t.fid = ? $tuseronly $tvisibleonly $datecutsql2 $prefixsql2 $showsql2
         ORDER BY t.sticky DESC, {$t}{$sortfield} $sortordernow $sortfield2
         LIMIT $start, $perpage
     ", [(int)$fid]);
@@ -675,7 +696,10 @@ if ($solved_pids) {
 $is_mod   = is_mod($artcore->usergroup);
 $selectall = '';
 
-if ($is_mod && $threadcount > $perpage) {
+// «Выбрать все N» в moderation.php берёт весь форум, а не отобранное — при любом отборе её не показываем
+$is_filtered = $showsql2 !== '' || $datecutsql2 !== '' || $prefixsql2 !== '' || $tuseronly !== '';
+
+if ($is_mod && $threadcount > $perpage && !$is_filtered) {
     $page_selected = sprintf($lang->forumdisplay['sel_page_html'], count($threadcache));
     $select_all    = sprintf($lang->forumdisplay['sel_select_all_html'], (int)$threadcount);
     $all_selected  = sprintf($lang->forumdisplay['sel_all_html'], (int)$threadcount);
@@ -1373,6 +1397,11 @@ if ($foruminfo['type'] !== 'c') {
 
     if (!$threadcount && $fpermissions['canviewthreads'] == 1) {
         $threads = fd_empty('fa-file-lines', 'st-soft-muted', $lang->forumdisplay['msg_no_threads_title'], $lang->forumdisplay['msg_no_threads_hint']);
+        if ($tshow !== '') {
+            $threads = fd_empty('fa-circle-check', 'st-soft-success',
+                (string)($lang->global['fd_show_empty_title'] ?? 'Nothing here'),
+                (string)($lang->global['fd_show_empty_hint'] ?? 'No threads match this filter.'));
+        }
     }
 
     if ($foruminfo['password'] !== '') {
@@ -1380,7 +1409,7 @@ if ($foruminfo['type'] !== 'c') {
     }
 
     // ── Сортировка: пилюли в шапке списка (сброс на 1-ю страницу) ─────────
-    $sortbase = get_forum_link($fid) . $string . "datecut=$datecut&amp;prefix=$tprefix";
+    $sortbase = get_forum_link($fid) . $string . "datecut=$datecut&amp;prefix=$tprefix$showparam";
     $sort_opts = [
         'lastpost' => $lang->forumdisplay['opt_sort_lastpost'],
         'subject'  => $lang->forumdisplay['opt_sort_subject'],
@@ -1398,9 +1427,23 @@ if ($foruminfo['type'] !== 'c') {
                     . ($active ? ' aria-current="true"' : '') . '>' . $label . $arrow . '</a>';
     }
 
+    // ── «Все / Без ответа / Не решено» (сортировка и период сохраняются) ──
+    $showbase = get_forum_link($fid) . $string . "datecut=$datecut&amp;prefix=$tprefix&amp;sortby=" . $artcore->input['sortby'] . '&amp;order=' . $sortordernow;
+    $showpills = '';
+    foreach ([
+        ''           => ['fa-layer-group', $lang->global['fd_show_all'] ?? 'All'],
+        'unanswered' => ['fa-comment-slash', $lang->global['fd_show_unanswered'] ?? 'Unanswered'],
+        'unsolved'   => ['fa-circle-question', $lang->global['fd_show_unsolved'] ?? 'Not solved'],
+    ] as $key => [$icon, $label]) {
+        $active     = $tshow === $key;
+        $showpills .= '<a href="' . $showbase . ($key !== '' ? '&amp;show=' . $key : '') . '" class="btn btn-sm btn-outline-secondary st-pill fd-sort' . ($active ? ' active' : '') . '"'
+                    . ($active ? ' aria-current="true"' : '') . '><i class="fa-solid ' . $icon . '"></i>' . $label . '</a>';
+    }
+
     // ── Фильтр (GET-форма, имена полей прежние) ──────────────────────────
     $forumsort = '<form action="forumdisplay.php" method="get" class="st-toolbar st-toolbar--bottom fd-filter">'
         . '<input type="hidden" name="fid" value="' . $fid . '">'
+        . ($tshow !== '' ? '<input type="hidden" name="show" value="' . $tshow . '">' : '')
         . fd_select('sortby', [
               'subject'  => $lang->forumdisplay['opt_sort_subject'],
               'lastpost' => $lang->forumdisplay['opt_sort_lastpost'],
@@ -1444,6 +1487,10 @@ if ($foruminfo['type'] !== 'c') {
 
     $threadslist = $pager
         . '<section class="st-card fd-list">'
+        .   '<div class="st-toolbar fd-sortbar">'
+        .     '<span class="fd-sortbar__lbl"><i class="fa-solid fa-filter"></i>' . ($lang->global['fd_show'] ?? 'Show') . '</span>'
+        .     '<div class="fd-sortbar__pills">' . $showpills . '</div>'
+        .   '</div>'
         .   '<div class="st-toolbar fd-sortbar">'
         .     '<span class="fd-sortbar__lbl"><i class="fa-solid fa-arrow-down-wide-short"></i>' . fd_l('lbl_sort_by', 'Sort by') . '</span>'
         .     '<div class="fd-sortbar__pills">' . $sortpills . '</div>'
@@ -1507,6 +1554,8 @@ build_breadcrumb();
 
 echo '<link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/st-ui.css?ver=5">';
 echo '<link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/forumdisplay.css?ver=1">';
+require_once INC_PATH . '/functions_usercard.php';
+echo user_card_assets();   // карточка при наведении на ник
 echo $rssdiscovery;
 echo '<script>'
    . 'if (typeof lang === "object" && lang) {'

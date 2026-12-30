@@ -23,6 +23,8 @@ require_once INC_PATH . '/functions_multipage.php';
 require_once INC_PATH . '/functions_ratio.php';
 require_once INC_PATH . '/functions_icons.php';
 require_once INC_PATH . '/functions_profile_extra.php';
+require_once INC_PATH . '/functions_profile_friends.php';
+require_once INC_PATH . '/functions_usercard.php';
 require_once INC_PATH . '/functions_seedbonus_estimate.php';
 require_once INC_PATH . '/functions_loginattemptcheck.php';
 require_once INC_PATH . '/functions_user.php';
@@ -450,11 +452,13 @@ function build_user_active_swarm(object $db, int $uid, int $perpage = 20): array
 }
 
 // ── Recent uploads ─────────────────────────────────────────────────────────
-function build_recent_user_torrents(object $db, int $uid): string
+function build_recent_user_torrents(object $db, int $uid, bool $show_anon = false): string
 {
     global $BASEURL, $dateformat, $lang;
 
     $uid = max(0, $uid);
+    // Анонимные раздачи видят только сам юзер и персонал
+    $anon_sql = $show_anon ? '' : "AND t.anonymous <> 'yes'";
     $sql = "
         SELECT t.id, t.name, t.size, t.added, t.seeders, t.leechers, t.times_completed,
                t.t_image, t.t_link, t.category, c.name AS cat_name, c.icon AS cat_icon
@@ -463,6 +467,7 @@ function build_recent_user_torrents(object $db, int $uid): string
         WHERE t.owner = ?
           AND (t.visible = 'yes' OR t.visible = 1 OR t.visible IS NULL)
           AND (t.banned  = 'no'  OR t.banned  = 0  OR t.banned  IS NULL)
+          {$anon_sql}
         ORDER BY t.added DESC
         LIMIT 12
     ";
@@ -2044,7 +2049,7 @@ $modoptions = '<section class="st-card mb-3">'
     }
 
     // Swarm & completed
-    $recent_user_torrents = build_recent_user_torrents($db, (int)$uid);
+    $recent_user_torrents = build_recent_user_torrents($db, (int)$uid, $SameUser || $IsStaff);
     $pf_perpage     = (int)($ts_perpage ?? 0) > 0 ? (int)$ts_perpage : 20;
     $swarm          = build_user_active_swarm($db, (int)$uid, $pf_perpage);
     $active_seeds   = ts_nf($swarm['seed_count']);
@@ -2184,6 +2189,7 @@ $modoptions = '<section class="st-card mb-3">'
     $pf_heatmap = pfx_heatmap_html((int)$uid, $pfx_anon);
     $pf_posters = pfx_posters_html((int)$uid, $pfx_anon, 6);
     $pf_feed    = pfx_feed_html((int)$uid, $pfx_anon, 8);
+    $pf_friends = pf_friends_html($memprofile, $is_own_profile, $IsStaff);
     $pf_bp_chip = '';
     $pf_bp      = sbe_user_hourly((int)$uid);
     if ($pf_bp !== null && $pf_bp['torrents'] > 0) {
@@ -2197,7 +2203,8 @@ $modoptions = '<section class="st-card mb-3">'
 
     $profile = '
 <link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/st-ui.css?ver=12">
-<link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/profile.css?ver=9">
+<link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/profile.css?ver=10">
+' . user_card_assets() . '
 <script src="' . $BASEURL . '/scripts/toast.js"></script>
 ' . $ags_lang_script . '
 <script src="' . $BASEURL . '/scripts/report_user.js?ver=3"></script>
@@ -2338,6 +2345,7 @@ $modoptions = '<section class="st-card mb-3">'
           <div class="pf-mini__i"><span class="text-success">' . $active_seeds . '</span>' . hsafe($lang->member['stat_seeds']) . '</div>
           <div class="pf-mini__i"><span class="text-danger">' . $active_leeches . '</span>' . hsafe($lang->member['stat_leeches']) . '</div>
         </div>
+        ' . $pf_friends . '
         ' . $modoptions . '
       </div>
     </div>
