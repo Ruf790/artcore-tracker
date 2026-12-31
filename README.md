@@ -68,8 +68,9 @@ ArtCore Tracker is a complete platform for running a private torrent community: 
 
 | | |
 |---|---|
-| PHP | 8.4 or 8.5 |
-| PHP extensions | `mysqli`, `mbstring`, `gd`, `curl`, `fileinfo`, `openssl`, `zip`, `bz2` (`imagick` optional) |
+| PHP | 8.4, 8.5 or 8.6 |
+| PHP extensions | `mysqli`, `mbstring`, `gd`, `curl`, `fileinfo`, `openssl` |
+| Recommended extensions | `imagick` — keeps the animation of uploaded GIFs (without it they are saved as a still picture, animated WebP may not upload); `zip` — ZIP download in the admin torrent editor |
 | Database | MySQL 8 or newer |
 | Web server | Apache 2.4 or Nginx (also works behind an Nginx reverse proxy) |
 | OS | Windows or Linux |

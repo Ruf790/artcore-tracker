@@ -527,6 +527,8 @@ function i18n_ru(): array
         'mail() is not available on this server.' => 'Функция mail() недоступна на этом сервере.',
         'no response' => 'нет ответа',
         'recommended' => 'рекомендуется',
+        'Missing — animated GIFs will be saved without animation, animated WebP may not upload' => 'Нет — анимированные GIF будут сохраняться без анимации, анимированные WebP могут не загрузиться',
+        'Missing — the torrent editor in the admin panel cannot pack torrents into a ZIP archive' => 'Нет — редактор торрентов в админке не сможет упаковать торренты в ZIP',
         'sql/{file} present' => 'sql/{file} на месте',
         '{value} (recommended: at least {rec})' => '{value} (рекомендуется: не менее {rec})',
         'Password is too common — choose a less predictable one.' => 'Слишком распространённый пароль — выберите менее предсказуемый.',
@@ -4349,6 +4351,11 @@ function checkRequirements(): array
         $ok = extension_loaded($ext);
         $rows[] = $warn($label . ' (' . t('recommended') . ')', $ok, $ok ? $okT : $missT);
     }
+    // Без них сайт работает, но с одним ограничением: говорим, с каким
+    $rows[] = $warn('Imagick (' . t('recommended') . ')', extension_loaded('imagick'),
+        extension_loaded('imagick') ? $okT : t('Missing — animated GIFs will be saved without animation, animated WebP may not upload'));
+    $rows[] = $warn('Zip (' . t('recommended') . ')', extension_loaded('zip'),
+        extension_loaded('zip') ? $okT : t('Missing — the torrent editor in the admin panel cannot pack torrents into a ZIP archive'));
     // Веб-сервер: .htaccess работает только в Apache/LiteSpeed.
     $ws = installer_webserver();
     $wsNames = ['nginx' => 'nginx', 'apache' => 'Apache', 'litespeed' => 'LiteSpeed', 'iis' => 'IIS', 'devserver' => 'PHP built-in server', 'other' => (string)($_SERVER['SERVER_SOFTWARE'] ?? '?'), 'unknown' => '—'];

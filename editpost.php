@@ -47,7 +47,8 @@ if (isset($style) && $style['pid'] == $pid && $style['type'] != 'f') {
 
 
 
-if (!$post || $post['visible'] == -1) {
+// visible = -2 — черновик: его открывает только автор (модератор тоже нет)
+if (!$post || $post['visible'] == -1 || ((int)$post['visible'] < 0 && (int)$post['uid'] !== (int)$artcore->user['id'])) {
 	stderr($lang->editpost['flash_invalid_post'], $SITENAME . ' - ' . $lang->editpost['title_post_not_found'], 404, '404');
 }
 
@@ -72,13 +73,12 @@ $forum = get_forum($fid);
 $is_mod = is_mod($artcore->usergroup);
 $showownunapproved = "0";
 
-if ($thread['visible'] == 0 && !$is_mod || $thread['visible'] == -1 && $is_mod || ($thread['visible'] < -1 && $thread['uid'] != $artcore->user['id'])) {
-    if ($thread['visible'] == 0 && !($showownunapproved && $thread['uid'] == $artcore->user['id'])) {
-        stderr($lang->global['error_invalidthread']);
-    }
+// Неодобренная тема — только модератору (или автору, если включено), чужой черновик — никому
+$thread_own = (int)$thread['uid'] === (int)$artcore->user['id'];
+if (((int)$thread['visible'] === 0 && !$is_mod && !($showownunapproved && $thread_own))
+    || ((int)$thread['visible'] < 0 && !$thread_own)) {
+    stderr($lang->global['error_invalidthread']);
 }
-
-
 
 if (!$forum || $forum['type'] != "f") {
 	stderr($lang->global['error_closedinvalidforum'], $SITENAME . ' - ' . $lang->editpost['title_access_denied'], 403, '403');
@@ -128,7 +128,7 @@ if ($artcore->input['action'] == "deletepost" && $artcore->request_method == "po
     }
 
     // User can't delete unapproved post unless allowed for own
-    if ($post['visible'] == 0 && !($showownunapproved && $post['uid'] == $artcore->user['id'])) {
+    if (!$is_mod && $post['visible'] == 0 && !($showownunapproved && $post['uid'] == $artcore->user['id'])) {
         print_no_permission();
     }
 
@@ -229,11 +229,17 @@ if ($enableattachments == 1 && $artcore->get_input('attachmentaid', ArtCore::INP
     if ($artcore->input['attachmentact'] == "remove") {
         remove_attachment($pid, "", $artcore->input['attachmentaid']);
     } elseif ($artcore->get_input('attachmentact') == "approve" && $is_mod) {
-        $db->sql_query_prepared("UPDATE attachments SET visible = 1 WHERE aid = ?", [$artcore->input['attachmentaid']]);
-        update_thread_counters((int)$post['tid'], ['attachmentcount' => "+1"]);
+        // Счётчик меняется, только если вложение этого поста и правда сменило состояние
+        $db->sql_query_prepared("UPDATE attachments SET visible = 1 WHERE aid = ? AND pid = ? AND visible = 0", [$artcore->input['attachmentaid'], $pid]);
+        if ($db->affected_rows() > 0) {
+            update_thread_counters((int)$post['tid'], ['attachmentcount' => "+1"]);
+        }
     } elseif ($artcore->get_input('attachmentact') == "unapprove" && $is_mod) {
-        $db->sql_query_prepared("UPDATE attachments SET visible = 0 WHERE aid = ?", [$artcore->input['attachmentaid']]);
-        update_thread_counters((int)$post['tid'], ['attachmentcount' => "-1"]);
+        // Счётчик меняется, только если вложение этого поста и правда сменило состояние
+        $db->sql_query_prepared("UPDATE attachments SET visible = 0 WHERE aid = ? AND pid = ? AND visible = 1", [$artcore->input['attachmentaid'], $pid]);
+        if ($db->affected_rows() > 0) {
+            update_thread_counters((int)$post['tid'], ['attachmentcount' => "-1"]);
+        }
     }
 
     if ($artcore->get_input('ajax', ArtCore::INPUT_INT) == 1) {
@@ -286,7 +292,7 @@ if ($artcore->input['action'] == "deletepost" && $artcore->request_method == "po
 
             write_log('Thread (' . $tid . ' - ' . $thread['subject'] . ') has been deleted by ' . $artcore->user['username']);
 
-            if ($artcore->input['ajax'] == 1) {
+            if ($artcore->get_input('ajax', ArtCore::INPUT_INT) == 1) {
                 header("Content-type: application/json; charset={$charset}");
                 echo json_encode(["data" => '1', "first" => '1', "url" => get_forum_link($fid)]);
             } else {
@@ -332,6 +338,7 @@ if ($artcore->input['action'] == "do_editpost" && $artcore->request_method == "p
     $posthandler->action = "post";
 
     // Set the post data that came from the input to the $post array.
+    $post_row = $post;
     $post = [
         "pid" => $artcore->input['pid'],
         "subject" => $artcore->get_input('subject'),
@@ -366,6 +373,7 @@ if ($artcore->input['action'] == "do_editpost" && $artcore->request_method == "p
     if (!$posthandler->validate_post()) {
         $post_errors = $posthandler->get_friendly_errors();
         $post_errors = inline_error($post_errors);
+        $post += $post_row;    // форма ниже показывает дату и состояние поста (visible, dateline)
         $artcore->input['action'] = "editpost";
     } else {
         $postinfo = $posthandler->update_post();
@@ -404,7 +412,7 @@ if (!$artcore->input['action'] || $artcore->input['action'] == "editpost") {
 	$is_mod = is_mod($artcore->usergroup);
 	
     
-    if (isset($post['visible']) && $post['visible'] != -1 && (($thread['firstpost'] == $pid && $is_mod || $forumpermissions['candeletethreads'] == 1 && $artcore->user['id'] == $post['uid'])) || ($thread['firstpost'] != $pid && ($is_mod || $forumpermissions['candeleteposts'] == 1 && $artcore->user['id'] == $post['uid']))) {	
+    if ($is_mod || ($artcore->user['id'] == $post['uid'] && $forumpermissions[$thread['firstpost'] == $pid ? 'candeletethreads' : 'candeleteposts'] == 1)) {	
         
 		
 // Подготовка данных для превью поста в модалке (тот же безопасный parser_options, что и везде)
