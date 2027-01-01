@@ -17,6 +17,7 @@ require_once 'global.php';
 
 require_once INC_PATH."/functions_post.php";
 require_once INC_PATH . '/functions_compose.php';
+require_once INC_PATH . '/functions_labels.php';
 require_once INC_PATH . '/functions_autosave.php';
 require_once INC_PATH."/functions_upload.php";
 require_once INC_PATH . '/functions_subscription_method.php';
@@ -380,6 +381,10 @@ if ($artcore->input['action'] == "do_editpost" && $artcore->request_method == "p
         autosave_done("edit:{$pid}");
         $visible = $postinfo['visible'];
         $first_post = $postinfo['first_post'];
+
+        if ((int)$pid === (int)$thread['firstpost'] && isset($artcore->input['prefix'])) {
+            label_save((int)$tid, (int)$fid, $artcore->get_input('prefix', ArtCore::INPUT_INT), (int)($thread['prefix'] ?? 0));
+        }
 
         // Help keep our attachments table clean.
         $db->sql_query_prepared("DELETE FROM attachments WHERE filename='' OR filesize<1");
@@ -840,6 +845,13 @@ $deletebox .= $modal_delete;
         . '<i class="fa-solid fa-floppy-disk me-1"></i>' . $lang->editpost['btn_update_post'] . '</button>'
     );
 
+    // Метка темы меняется в первом посте
+    $label_field = '';
+    if ((int)$pid === (int)$thread['firstpost']) {
+        $label       = (int)($thread['prefix'] ?? 0);
+        $label_field = label_field((int)$fid, isset($artcore->input['prefix']) ? $artcore->get_input('prefix', ArtCore::INPUT_INT) : $label, $label);
+    }
+
     $editpost = $post_javascript . compose_insert_script() . '
 <div class="container-md st-page cp-page">
 ' . $head . '
@@ -853,6 +865,7 @@ $deletebox .= $modal_delete;
 <div class="st-card cp-editor">
     <div class="st-compose-body">
         ' . $editreason . '
+        ' . $label_field . '
         ' . compose_input('fa-heading', '<input type="text" class="form-control" name="subject" maxlength="85" value="' . $subject . '" tabindex="1" />') . '
         ' . $codebuttons . '
         <textarea id="message" name="message" class="form-control st-editor-text" rows="20" cols="70" tabindex="2">' . $message . '</textarea>

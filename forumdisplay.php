@@ -394,15 +394,13 @@ if ($datecut > 0 && $datecut != 9999) {
     $datecutsql = $datecutsql2 = '';
 }
 
-// ─── Фильтр по префиксу ──────────────────────────────────────────────────────
-$tprefix = $artcore->get_input('prefix', ArtCore::INPUT_INT);
-
-[$prefixsql, $prefixsql2] = match (true) {
-    $tprefix > 0  => ["AND prefix = {$tprefix}",  "AND t.prefix = {$tprefix}"],
-    $tprefix == -1 => ['AND prefix = 0',           'AND t.prefix = 0'],
-    $tprefix == -2 => ['AND prefix != 0',          'AND t.prefix != 0'],
-    default        => ['', ''],
-};
+// ─── Фильтр по метке темы ────────────────────────────────────────────────────
+// Неизвестная метка (удалена, таблицы ещё нет) — фильтра нет
+require_once INC_PATH . '/functions_labels.php';
+$tprefix    = $artcore->get_input('prefix', ArtCore::INPUT_INT);
+$tprefix    = isset(labels_all()[$tprefix]) ? $tprefix : 0;
+$prefixsql  = $tprefix > 0 ? "AND prefix = {$tprefix}" : '';
+$prefixsql2 = $tprefix > 0 ? "AND t.prefix = {$tprefix}" : '';
 
 // ─── Фильтр «Без ответа» / «Не решено» ───────────────────────────────────────
 // Закреплённые, закрытые и перенесённые темы сюда не попадают: ответа в них не ждут
@@ -573,7 +571,7 @@ if ($ismod ?? false) {
 // ─── Объявления ──────────────────────────────────────────────────────────────
 $announcementlist = '';
 
-if ($has_announcements && $tshow === '') {
+if ($has_announcements && $tshow === '' && $tprefix === 0) {
     $announcements     = '';
     $announcementlimit = '2';
     $limit             = $announcementlimit ? 'LIMIT 0, ' . (int)$announcementlimit : '';
@@ -944,7 +942,7 @@ if (!empty($threadcache) && is_array($threadcache)) {
         $thread['views']   = $views_html;
 
         // ─ Бейджи ────────────────────────────────────────────────────────
-        $badges = '';
+        $badges = label_badge((int)($thread['prefix'] ?? 0), $fid);
         if ($thread['sticky'] == 1) {
             $badges .= fd_badge('st-soft-warning', 'fa-thumbtack', fd_l('lbl_sticky', 'Sticky'));
         }
@@ -1397,7 +1395,7 @@ if ($foruminfo['type'] !== 'c') {
 
     if (!$threadcount && $fpermissions['canviewthreads'] == 1) {
         $threads = fd_empty('fa-file-lines', 'st-soft-muted', $lang->forumdisplay['msg_no_threads_title'], $lang->forumdisplay['msg_no_threads_hint']);
-        if ($tshow !== '') {
+        if ($tshow !== '' || $tprefix > 0) {
             $threads = fd_empty('fa-circle-check', 'st-soft-success',
                 (string)($lang->global['fd_show_empty_title'] ?? 'Nothing here'),
                 (string)($lang->global['fd_show_empty_hint'] ?? 'No threads match this filter.'));
@@ -1440,10 +1438,31 @@ if ($foruminfo['type'] !== 'c') {
                     . ($active ? ' aria-current="true"' : '') . '><i class="fa-solid ' . $icon . '"></i>' . $label . '</a>';
     }
 
+    // ── «Метка»: ряд виден, если в разделе есть метки (остальные условия сохраняются) ──
+    $labelbase = get_forum_link($fid) . $string . "datecut=$datecut&amp;sortby=" . $artcore->input['sortby'] . '&amp;order=' . $sortordernow . $showparam;
+    $labels    = labels_for_forum($fid);
+    if ($tprefix > 0) {
+        $labels += [$tprefix => labels_all()[$tprefix]];   // метка из другого раздела: видно, что включено
+    }
+    $labelrow = '';
+    if ($labels) {
+        $labelpills = '<a href="' . $labelbase . '" class="btn btn-sm btn-outline-secondary st-pill fd-sort' . ($tprefix === 0 ? ' active" aria-current="true' : '') . '">'
+                    . ($lang->global['fd_show_all'] ?? 'All') . '</a>';
+        foreach ($labels as $lid => $label) {
+            $labelpills .= '<a href="' . $labelbase . '&amp;prefix=' . $lid . '" class="btn btn-sm btn-outline-secondary st-pill fd-sort' . ($tprefix === $lid ? ' active" aria-current="true' : '') . '">'
+                         . ($label['icon'] !== '' ? '<i class="fa-solid ' . htmlspecialchars_uni($label['icon']) . '"></i>' : '') . htmlspecialchars_uni(label_name($label)) . '</a>';
+        }
+        $labelrow = '<div class="st-toolbar fd-sortbar">'
+                  . '<span class="fd-sortbar__lbl"><i class="fa-solid fa-tag"></i>' . $lang->forumdisplay['lbl_label'] . '</span>'
+                  . '<div class="fd-sortbar__pills">' . $labelpills . '</div>'
+                  . '</div>';
+    }
+
     // ── Фильтр (GET-форма, имена полей прежние) ──────────────────────────
     $forumsort = '<form action="forumdisplay.php" method="get" class="st-toolbar st-toolbar--bottom fd-filter">'
         . '<input type="hidden" name="fid" value="' . $fid . '">'
         . ($tshow !== '' ? '<input type="hidden" name="show" value="' . $tshow . '">' : '')
+        . ($tprefix > 0 ? '<input type="hidden" name="prefix" value="' . $tprefix . '">' : '')
         . fd_select('sortby', [
               'subject'  => $lang->forumdisplay['opt_sort_subject'],
               'lastpost' => $lang->forumdisplay['opt_sort_lastpost'],
@@ -1491,6 +1510,7 @@ if ($foruminfo['type'] !== 'c') {
         .     '<span class="fd-sortbar__lbl"><i class="fa-solid fa-filter"></i>' . ($lang->global['fd_show'] ?? 'Show') . '</span>'
         .     '<div class="fd-sortbar__pills">' . $showpills . '</div>'
         .   '</div>'
+        .   $labelrow
         .   '<div class="st-toolbar fd-sortbar">'
         .     '<span class="fd-sortbar__lbl"><i class="fa-solid fa-arrow-down-wide-short"></i>' . fd_l('lbl_sort_by', 'Sort by') . '</span>'
         .     '<div class="fd-sortbar__pills">' . $sortpills . '</div>'
@@ -1552,10 +1572,12 @@ $page_head = '<header class="st-card st-head fd-head">'
 stdhead(htmlspecialchars_decode($foruminfo['name']));
 build_breadcrumb();
 
-echo '<link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/st-ui.css?ver=5">';
+echo '<link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/st-ui.css?ver=63">';
 echo '<link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/forumdisplay.css?ver=1">';
 require_once INC_PATH . '/functions_usercard.php';
 echo user_card_assets();   // карточка при наведении на ник
+require_once INC_PATH . '/functions_thread_preview.php';
+echo thread_preview_assets();   // начало темы при наведении на название
 echo $rssdiscovery;
 echo '<script>'
    . 'if (typeof lang === "object" && lang) {'
@@ -1567,7 +1589,7 @@ echo '<script>'
    . 'const AGS_LANG = ' . $ags_lang_json . ';'
    . '</script>';
 echo '<script src="' . $BASEURL . '/scripts/toast.js"></script>';
-echo '<script src="' . $BASEURL . '/scripts/inline_edit.js?ver=1822"></script>';
+echo '<script src="' . $BASEURL . '/scripts/inline_edit.js?ver=1823"></script>';
 echo '<script src="' . $BASEURL . '/scripts/whoposted_js.js?ver=1" defer></script>';
 
 echo '<div class="container-md st-page fd-page">'

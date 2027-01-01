@@ -10,6 +10,7 @@ $language['usercpnav'] = array
 
 
 'ucp_nav_book' => "Bookmarked Torrents",
+'ucp_nav_postbook' => "Post Bookmarks",
 
 'ucp_nav_width' => "180",
 'ucp_nav_menu' => "Menu",

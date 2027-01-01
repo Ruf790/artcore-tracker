@@ -106,6 +106,7 @@ $breadcrumb_map = [
     'drafts'            => $lang->usercpnav['ucp_nav_drafts'],
     'attachments'       => $lang->usercpnav['ucp_nav_attachments'],
     'bookmarks'         => $lang->usercpnav['ucp_nav_book'],
+    'postbookmarks'     => $lang->usercpnav['ucp_nav_postbook'],
 	'2fa'               => $lang->usercp['nav_2fa'],
     'do_2fa'            => $lang->usercp['nav_2fa'],
     'passkey'           => $lang->usercp['nav_passkey'],
@@ -1718,6 +1719,21 @@ if ($artcore->input['action'] === 'removebookmarks') {
 
     header('Content-Type: application/json');
     echo json_encode(['status' => 'success', 'message' => $lang->usercp['redirect_bookmarkremoved']]);
+    exit;
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// ACTION: postbookmarks — закладки на посты форума
+// ══════════════════════════════════════════════════════════════════════════
+if ($artcore->input['action'] === 'postbookmarks') {
+    require_once INC_PATH . '/functions_post_bookmarks.php';
+    [$total, $list] = pbm_list($artcore->get_input('page', ArtCore::INPUT_INT), mb_substr(trim($artcore->get_input('q')), 0, 100));
+
+    stdhead($lang->usercpnav['ucp_nav_postbook'] . ' - ' . $SITENAME);
+    build_breadcrumb();
+    echo ucp_open('fa-bookmark', 'warning', $lang->usercpnav['ucp_nav_postbook']) . pbm_assets() . $list . ucp_close();
+    echo '<script src="' . $BASEURL . '/scripts/toast.js?ver=233"></script>';
+    stdfoot();
     exit;
 }
 
@@ -3787,9 +3803,8 @@ if ($artcore->input['action'] === 'do_sessions' && $artcore->request_method === 
     $session->destroy_session();
     my_unsetcookie('artcoreuser');
 
-    // Флаг 2FA админки в ЭТОМ браузере. На других устройствах доступ
-    // закрывается тем, что их cookie artcoreuser больше не действительна.
-    unset($_SESSION['admin_2fa_ok_' . $uid], $_SESSION['admin_2fa_fail_count']);
+    // Входы в админку: здесь и на всех других устройствах
+    admin_session_logout($uid, true);
 
     if (session_status() === PHP_SESSION_ACTIVE) {
         session_regenerate_id(true);

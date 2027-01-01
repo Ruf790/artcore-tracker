@@ -11,6 +11,7 @@ require_once 'global.php';
 require_once INC_PATH . '/functions_post.php';
 require_once INC_PATH . '/functions_compose.php';
 require_once INC_PATH . '/functions_autosave.php';
+require_once INC_PATH . '/functions_labels.php';
 require_once INC_PATH . '/functions_user.php';
 require_once INC_PATH . '/functions_upload.php';
 require_once INC_PATH . '/functions_subscription_method.php';
@@ -247,6 +248,7 @@ if ($artcore->input['action'] === 'do_newthread' && $artcore->request_method ===
         autosave_done("thread:{$fid}");
         $tid         = $thread_info['tid'];
         $visible     = $thread_info['visible'];
+        label_save((int)$tid, (int)$fid, $artcore->get_input('prefix', ArtCore::INPUT_INT), (int)($thread['prefix'] ?? 0));
 
         $force_redirect     = false;
         $redirect_newthread = '';
@@ -652,6 +654,10 @@ artcore_max_file_uploads = '.$maxattachments.';
         . '<i class="fa-solid fa-paper-plane me-1"></i>' . $lang->newthread['post_thread'] . '</button>'
     );
 
+    // Метка: после предпросмотра и ошибок — выбранная в форме, у черновика — сохранённая
+    $draft_label = (int)($thread['prefix'] ?? 0);
+    $label_field = label_field((int)$fid, isset($artcore->input['prefix']) ? $artcore->get_input('prefix', ArtCore::INPUT_INT) : $draft_label, $draft_label);
+
     echo $post_javascript . compose_insert_script() . '
 <div class="container-md st-page cp-page">
 ' . $head . '
@@ -663,6 +669,7 @@ artcore_max_file_uploads = '.$maxattachments.';
 
 <div class="st-card cp-editor">
     <div class="st-compose-body">
+        ' . $label_field . '
         ' . compose_input('fa-heading', '<input type="text" class="form-control" name="subject" maxlength="85" placeholder="' . strip_tags($lang->newthread['thread_subject']) . '" value="' . $subject . '" tabindex="1" />') . '
         ' . $codebuttons . '
         <textarea class="form-control st-editor-text" id="message" name="message" tabindex="2" placeholder="' . $lang->newthread['message_ph'] . '">' . $message . '</textarea>

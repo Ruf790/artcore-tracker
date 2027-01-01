@@ -144,7 +144,7 @@ define('INSTALL_MODE', true);
 require_once INC_PATH . '/functions.php';
 require_once INC_PATH . '/functions_user.php';
 
-define('INSTALLER_VERSION', '2.1.12');
+define('INSTALLER_VERSION', '2.1.15');
 define('LOCK_FILE', __DIR__ . '/install.lock');
 // Файл «установка идёт прямо сейчас» (защита от параллельных установок). Живёт, пока
 // шаги приходят чаще, чем раз в INSTALL_RUN_TTL секунд; после finalize удаляется.
@@ -2304,6 +2304,28 @@ elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
 function getTableSchemaSql(): string
 {
     return <<<SQL
+CREATE TABLE IF NOT EXISTS `admin_attempts` (
+  `uid` int unsigned NOT NULL,
+  `fails` tinyint unsigned NOT NULL DEFAULT '0',
+  `last_fail` int unsigned NOT NULL DEFAULT '0',
+  `locked_until` int unsigned NOT NULL DEFAULT '0',
+  `ip` varchar(45) NOT NULL DEFAULT '',
+  PRIMARY KEY (`uid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `admin_sessions` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `token` char(64) CHARACTER SET ascii NOT NULL,
+  `uid` int unsigned NOT NULL,
+  `ip` varchar(45) NOT NULL DEFAULT '',
+  `useragent` varchar(255) NOT NULL DEFAULT '',
+  `created` int unsigned NOT NULL DEFAULT '0',
+  `lastactive` int unsigned NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `token` (`token`),
+  KEY `uid` (`uid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS `2fa` (
   `uid`        INT UNSIGNED     NOT NULL,
   `secret`     VARCHAR(64)      NOT NULL DEFAULT '',
@@ -3384,6 +3406,15 @@ CREATE TABLE IF NOT EXISTS `posts` (
   KEY `dateline` (`dateline`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS `post_bookmarks` (
+  `uid` int unsigned NOT NULL,
+  `pid` int unsigned NOT NULL,
+  `note` varchar(150) NOT NULL DEFAULT '',
+  `dateline` int unsigned NOT NULL DEFAULT '0',
+  PRIMARY KEY (`uid`,`pid`),
+  KEY `pid` (`pid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS `post_edits` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
   `pid` int unsigned NOT NULL,
@@ -3394,6 +3425,18 @@ CREATE TABLE IF NOT EXISTS `post_edits` (
   `message` text NOT NULL,
   PRIMARY KEY (`id`),
   KEY `pid` (`pid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `thread_labels` (
+  `lid` smallint unsigned NOT NULL AUTO_INCREMENT,
+  `name_ru` varchar(40) NOT NULL DEFAULT '',
+  `name_en` varchar(40) NOT NULL DEFAULT '',
+  `color` varchar(10) NOT NULL DEFAULT 'gray',
+  `icon` varchar(40) NOT NULL DEFAULT '',
+  `forums` varchar(500) NOT NULL DEFAULT '',
+  `staff_only` tinyint(1) NOT NULL DEFAULT '0',
+  `disporder` smallint unsigned NOT NULL DEFAULT '0',
+  PRIMARY KEY (`lid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `threads` (
@@ -3421,6 +3464,7 @@ CREATE TABLE IF NOT EXISTS `threads` (
   `unapprovedposts` int unsigned NOT NULL DEFAULT '0',
   `deletetime` int unsigned NOT NULL DEFAULT '0',
   `solved_pid` int unsigned NOT NULL DEFAULT '0',
+  `prefix` smallint unsigned NOT NULL DEFAULT '0',
   PRIMARY KEY (`tid`),
   KEY `fid` (`fid`,`visible`,`sticky`),
   KEY `lastpost` (`lastpost`,`fid`),

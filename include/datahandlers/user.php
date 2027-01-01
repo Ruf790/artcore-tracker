@@ -961,6 +961,10 @@ public function validate_user(): bool
             $db->sql_query_prepared("DELETE FROM {$table} WHERE {$col} IN ({$ph})", $ids);
         }
 
+        // Закладки на посты; последний параметр: таблицы нет, пока не запущен sql/post_bookmarks.sql
+        [$ph, $ids] = $this->deleteUidsPlaceholders();
+        $db->sql_query_prepared("DELETE FROM post_bookmarks WHERE uid IN ({$ph})", $ids, 1);
+
         [$ph1, $ids1] = $this->deleteUidsPlaceholders();
         [$ph2, $ids2] = $this->deleteUidsPlaceholders();
         $db->sql_query_prepared("DELETE FROM buddyrequests WHERE uid IN ({$ph1}) OR touid IN ({$ph2})", [...$ids1, ...$ids2]);

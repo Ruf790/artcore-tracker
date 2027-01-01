@@ -1,0 +1,25 @@
+/* =============================================================================
+   thread_preview.css — начало первого поста при наведении на тему (scripts/thread_preview.js).
+   Карточка лежит прямо в <body>. Цвета — переменные Bootstrap, тёмная тема работает сама.
+   Мышка проходит сквозь карточку: темы под ней остаются доступны.
+   ============================================================================= */
+
+.tp {
+  position: absolute; z-index: 1039; width: 29rem; max-width: calc(100vw - 1rem); padding: .85rem 1rem;
+  background: var(--bs-body-bg); color: var(--bs-body-color);
+  border: 1px solid var(--bs-border-color); border-radius: .9rem;
+  box-shadow: 0 .9rem 2.4rem rgba(0, 0, 0, .22);
+  pointer-events: none; animation: tp-in .14s ease-out;
+}
+@keyframes tp-in { from { opacity: 0; transform: translateY(.3rem); } }
+@media (prefers-reduced-motion: reduce) { .tp { animation: none; } }
+
+.tp-top { display: flex; align-items: center; gap: .65rem; margin-bottom: .55rem; }
+.tp-ava { flex: 0 0 auto; width: 2.1rem; height: 2.1rem; border-radius: .55rem; object-fit: cover; }
+.tp-ava--none { display: grid; place-items: center; background: var(--bs-secondary-bg); color: var(--bs-secondary-color); }
+.tp-who { min-width: 0; line-height: 1.25; }
+.tp-name { font-weight: 700; overflow-wrap: anywhere; color: var(--bs-emphasis-color); }
+.tp-date { font-size: .8rem; color: var(--bs-secondary-color); }
+.tp-text { font-size: .93rem; line-height: 1.5; overflow-wrap: anywhere; }
+.tp-foot { display: flex; gap: 1rem; margin-top: .6rem; font-size: .82rem; color: var(--bs-secondary-color); }
+.tp-foot i { margin-right: .35rem; }

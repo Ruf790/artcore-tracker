@@ -17,6 +17,7 @@ $language['staffpanel'] = array (
 	'title_2fa'            => 'Admin 2FA',
 	'head_2fa'             => 'Admin Panel — Two-Factor Authentication',
 	'err_2fa_invalid'      => 'Invalid or expired code. Please try again.',
+	'err_2fa_locked'       => 'Too many wrong codes. Try again in {1} min.',
 	'hint_2fa_enter'       => 'Enter the 6-digit code from your authenticator app.',
 	'lbl_2fa_code'         => 'Authentication Code',
 	'btn_2fa_verify'       => 'Verify & Enter',

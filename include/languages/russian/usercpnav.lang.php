@@ -9,6 +9,7 @@ $language['usercpnav'] = array
 (
 
 'ucp_nav_book' => "Закладки торрентов",
+'ucp_nav_postbook' => "Закладки постов",
 
 'ucp_nav_width' => "180",
 'ucp_nav_menu' => "Меню",

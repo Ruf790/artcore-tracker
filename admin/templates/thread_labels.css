@@ -1,0 +1,11 @@
+/* Метки тем (admin/thread_labels.php): добавка к attachment_types.css, всё под .tl */
+
+.tl .st-badge { font-size: .88rem; }
+.tl .tl-short { max-width: 20rem; }
+.tl .tl-preview { display: flex; align-items: center; gap: .75rem; margin-bottom: 1rem; }
+.tl .tl-preview .st-badge { font-size: 1rem; }
+.tl .tl-color { cursor: pointer; }
+.tl .tl-color input { position: absolute; opacity: 0; }
+.tl .tl-color input:checked + .st-badge { outline: 2px solid var(--bs-primary); outline-offset: 2px; }
+.tl .tl-color input:focus-visible + .st-badge { outline: 3px solid var(--bs-focus-ring-color, var(--bs-primary)); outline-offset: 2px; }
+.tl .at-preset { padding: .45rem .7rem; color: inherit; }

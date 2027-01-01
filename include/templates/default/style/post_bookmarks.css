@@ -1,0 +1,30 @@
+/* =============================================================================
+   post_bookmarks.css — закладки на посты: кнопка, окошко заметки, список в кабинете.
+   Окошко лежит прямо в <body>. Цвета — переменные Bootstrap, тёмная тема работает сама.
+   ============================================================================= */
+
+.pb-act.pbm-btn.is-on { background: var(--bs-warning-bg-subtle); color: var(--bs-warning-text-emphasis); }
+
+.pbm-pop {
+  position: absolute; z-index: 1040; width: 22rem; max-width: calc(100vw - 1rem); padding: 1rem;
+  background: var(--bs-body-bg); color: var(--bs-body-color);
+  border: 1px solid var(--bs-border-color); border-radius: .9rem; box-shadow: 0 .9rem 2.4rem rgba(0, 0, 0, .22);
+}
+.pbm-pop__title { display: flex; align-items: center; gap: .5rem; margin-bottom: .6rem; font-weight: 700; color: var(--bs-emphasis-color); }
+.pbm-pop__title i { color: var(--bs-warning); }
+.pbm-pop__foot { display: flex; gap: .5rem; margin-top: .75rem; }
+
+.pbm-search { margin-left: auto; width: 15rem; max-width: 100%; }
+.pbm-search .form-control { border-radius: 999px; }
+.pbm-row { display: flex; align-items: flex-start; gap: .9rem; padding: .95rem 1.1rem; border-top: 1px solid var(--bs-border-color-translucent); }
+.st-card__head + .pbm-row { border-top: 0; }
+.pbm-row:hover { background: var(--bs-tertiary-bg); }
+.pbm-body { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.pbm-title { font-weight: 700; color: var(--bs-emphasis-color); text-decoration: none; }
+a.pbm-title:hover { color: var(--bs-primary-text-emphasis); }
+.pbm-text { margin: .2rem 0 .35rem; font-size: .9rem; color: var(--bs-secondary-color); }
+.pbm-meta { display: flex; flex-wrap: wrap; gap: .25rem 1rem; font-size: .82rem; color: var(--bs-secondary-color); }
+.pbm-meta i { margin-right: .35rem; }
+.pbm-acts { display: flex; flex: 0 0 auto; gap: .35rem; }
+.pbm-acts .st-icon-btn { border: 0; }
+@media (max-width: 575.98px) { .pbm-row > .st-ico { display: none; } }

@@ -1537,7 +1537,7 @@ if ($artcore->input['action'] === 'logout') {
 
     // Clear the admin-panel 2FA gate so a future login (same browser/session,
     // possibly a different account) doesn't inherit a stale "verified" state.
-    unset($_SESSION['admin_2fa_ok_' . $uid], $_SESSION['admin_2fa_fail_count']);
+    admin_session_logout($uid);
 
     if (session_status() === PHP_SESSION_ACTIVE) {
         session_regenerate_id(true);

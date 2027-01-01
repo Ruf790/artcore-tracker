@@ -887,6 +887,10 @@ class Moderation
         global $db;
         $pids = array_values(array_filter(array_map('intval', $pids), static fn(int $p): bool => $p > 0));
         if (!$pids) return;
+        // Закладки на эти посты: вместе с реакциями, по тем же правилам
+        require_once INC_PATH . '/functions_post_bookmarks.php';
+        pbm_posts_deleted($pids, $intoPid);
+
         $ph = implode(',', array_fill(0, count($pids), '?'));
         try {
             if ($intoPid > 0) {
@@ -1598,6 +1602,11 @@ class Moderation
                     0, 0, "moved|{$tid}", $thread['sticky'], (int)$thread['visible'],
                 ];
 
+                if (isset($thread['prefix'])) {   // метка темы; колонки нет, пока не запущен sql/thread_labels.sql
+                    $redirect_columns[] = 'prefix';
+                    $redirect_values[]  = (int)$thread['prefix'];
+                }
+
                 $placeholders = implode(',', array_fill(0, count($redirect_columns), '?'));
                 $db->sql_query_prepared(
                     "INSERT INTO threads (`" . implode('`,`', $redirect_columns) . "`) VALUES ({$placeholders})",
@@ -1618,6 +1627,10 @@ class Moderation
                     $thread['views'], $thread['replies'], (int)$thread['unapprovedposts'], $thread['closed'], $thread['sticky'],
                     (int)$thread['visible'], $thread['attachmentcount'],
                 ];
+                if (isset($thread['prefix'])) {
+                    $copy_columns[] = 'prefix';
+                    $copy_values[]  = (int)$thread['prefix'];
+                }
                 $placeholders = implode(',', array_fill(0, count($copy_columns), '?'));
                 $db->sql_query_prepared(
                     "INSERT INTO threads (`" . implode('`,`', $copy_columns) . "`) VALUES ({$placeholders})",

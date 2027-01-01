@@ -101,6 +101,9 @@ class trackerlanguage
 	public $bonuspoints;
 	public $attachments;
 	public $manage_polls;
+	public $thread_labels;
+	public $postbookmarks;
+	public $admin_sessions;
 	public $batch_upload;
 	public $langcheck;
 	public $log;

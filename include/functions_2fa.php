@@ -313,6 +313,8 @@ function totp_check_login(int $uid, string $input): ?string
 /** Сколько секунд действует введённый код (8 часов) */
 const ADMIN_2FA_TTL = 28800;
 
+require_once __DIR__ . '/functions_admin_sessions.php';   // список входов, пауза после неверных кодов
+
 /** Скрипт лежит в папке admin? */
 function admin_2fa_is_admin_script(): bool
 {
@@ -370,7 +372,10 @@ function admin_2fa_gate(): void
     $enabled = totp_is_enabled($uid);
     $ok      = $_SESSION[$key] ?? null;
 
-    if ($enabled && is_array($ok) && (time() - (int)$ok['verified_at']) < ADMIN_2FA_TTL && $ok['ip'] === $ip) {
+    $tables  = admin_sessions_ready();     // false: sql/admin_sessions.sql ещё не запущен, проверяется только сессия PHP
+
+    if ($enabled && is_array($ok) && (time() - (int)$ok['verified_at']) < ADMIN_2FA_TTL && $ok['ip'] === $ip
+        && (!$tables || admin_session_check($uid, (string)($ok['token'] ?? '')))) {
         $passed = true;
         return;
     }
@@ -383,13 +388,16 @@ function admin_2fa_gate(): void
     header('Pragma: no-cache');
     header('Expires: 0');
 
-    $err = '';
-    if ($enabled && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['admin_totp_code'])) {
+    $err    = '';
+    $locked = $enabled && $tables ? admin_lock_left($uid) : 0;
+    if ($enabled && $locked === 0 && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['admin_totp_code'])) {
         $code   = is_string($_POST['admin_totp_code']) ? (string)preg_replace('/\D/', '', $_POST['admin_totp_code']) : '';
         $secret = totp_get_secret($uid);
+        $try    = $tables ? admin_attempt_add($uid) : 0;   // сверх ADMIN_MAX_FAILS код уже не проверяется
 
-        if ($secret && totp_verify($secret, $code)) {
-            $_SESSION[$key] = ['verified_at' => time(), 'ip' => $ip];
+        if ($secret && $try <= ADMIN_MAX_FAILS && totp_verify($secret, $code)) {
+            session_regenerate_id(true);
+            $_SESSION[$key] = ['verified_at' => time(), 'ip' => $ip, 'token' => $tables ? admin_session_start($uid) : ''];
             unset($_SESSION['admin_2fa_fail_count']);
 
             // Возвращаем на ту же страницу обычным GET, чтобы она не приняла код за свою форму
@@ -403,9 +411,13 @@ function admin_2fa_gate(): void
             "Failed admin 2FA attempt: Username: {$artcore->user['username']}"
             . " - UserID: {$uid}"
             . ' - IP: ' . ($ip !== '' ? $ip : 'unknown')
-            . ' - Attempt #: ' . $_SESSION['admin_2fa_fail_count'],
+            . ' - Attempt #: ' . ($tables ? $try : $_SESSION['admin_2fa_fail_count']),
             'Warning: Admin 2FA Failure'
         );
+        $locked = $tables ? admin_lock_left($uid) : 0;
+    }
+    if ($locked > 0) {
+        $err = admin_2fa_fmt($lang->staffpanel['err_2fa_locked'], (string)(int)ceil($locked / 60));
     }
 
     http_response_code(403);
@@ -439,7 +451,7 @@ function admin_2fa_gate(): void
             </div>
             <div class="card-body">
                 ' . ($err ? '<div class="alert alert-danger"><i class="fa-solid fa-triangle-exclamation me-2"></i>' . htmlspecialchars($err) . '</div>' : '') . '
-                <p class="text-muted small mb-3">
+                ' . ($locked > 0 ? '' : '<p class="text-muted small mb-3">
                     ' . htmlspecialchars($lang->staffpanel['hint_2fa_enter']) . '
                 </p>
                 <form method="post" action="">
@@ -457,7 +469,7 @@ function admin_2fa_gate(): void
                             <i class="fa-solid fa-right-to-bracket me-2"></i>' . htmlspecialchars($lang->staffpanel['btn_2fa_verify']) . '
                         </button>
                     </div>
-                </form>
+                </form>') . '
             </div>
             <div class="card-footer text-center">
                 <a href="' . $base . '/index.php" class="small text-muted">

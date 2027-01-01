@@ -35,6 +35,8 @@
 .st-page .st-soft-info    { background: var(--bs-info-bg-subtle);    color: var(--bs-info-text-emphasis); }
 .st-page .st-soft-warning { background: var(--bs-warning-bg-subtle); color: var(--bs-warning-text-emphasis); }
 .st-page .st-soft-danger  { background: var(--bs-danger-bg-subtle);  color: var(--bs-danger-text-emphasis); }
+.st-page .st-soft-purple  { background: color-mix(in srgb, #7c3aed 14%, var(--bs-body-bg)); color: color-mix(in srgb, #7c3aed 72%, var(--bs-emphasis-color)); }
+.st-page .st-soft-gray    { background: var(--bs-secondary-bg);      color: var(--bs-body-color); }
 .st-page .st-soft-muted   { background: var(--bs-tertiary-bg);       color: var(--bs-secondary-color); }
 
 .st-page .st-ico {

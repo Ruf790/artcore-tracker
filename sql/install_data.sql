@@ -426,4 +426,15 @@ INSERT IGNORE INTO `staffpanel` (`id`, `name`, `description`, `filename`, `userg
 (133, 'check_update', 'Update check (GitHub)', 'check_update.php', '[8]'),
 (136, 'claims', 'Claims: keepers and monthly norm', 'claims.php', '[6],[7],[8]'),
 (137, 'torrent_edit', 'Edit torrent files', 'torrent_edit.php', '[8]'),
-(138, 'loadtest', 'Announce load test', 'loadtest.php', '[8]');
+(138, 'loadtest', 'Announce load test', 'loadtest.php', '[8]'),
+(139, 'thread_labels', 'Thread Labels', 'thread_labels.php', '[6],[7],[8]'),
+(140, 'admin_sessions', 'Admin panel sign-ins', 'admin_sessions.php', '[8]');
+
+-- thread_labels
+INSERT IGNORE INTO `thread_labels` (`lid`, `name_ru`, `name_en`, `color`, `icon`, `forums`, `staff_only`, `disporder`) VALUES
+(1, 'Вопрос', 'Question', 'cyan', 'fa-circle-question', '', 0, 1),
+(2, 'Баг', 'Bug', 'red', 'fa-bug', '', 0, 2),
+(3, 'Гайд', 'Guide', 'green', 'fa-book-open', '', 0, 3),
+(4, 'Идея', 'Idea', 'yellow', 'fa-lightbulb', '', 0, 4),
+(5, 'Новость', 'News', 'blue', 'fa-bullhorn', '', 1, 5),
+(6, 'Болталка', 'Chat', 'gray', 'fa-mug-hot', '', 0, 6);

@@ -209,7 +209,7 @@ const inlineEditorStyles = `
     }
     
     .subject_editable:hover {
-        background-color: #f8f9fa;
+        background-color: var(--bs-tertiary-bg);
     }
     
     .subject_editable.editing {

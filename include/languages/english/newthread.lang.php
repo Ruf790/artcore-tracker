@@ -43,7 +43,8 @@ $language['newthread'] = array
 'stick_thread' => "<b>Stick Thread:</b> stick this thread to the top of the forum.",
 'draft_saved' => "The new thread has successfully been saved as a draft.<br />You will now be taken to your draft listing.",
 'error_post_already_submitted' => "You have already posted this thread in this forum. Please visit the forum to see your thread.",
-'no_prefix' => "No Prefix",
+'no_prefix' => "No label",
+'label'     => "Thread label",
 'forum_rules' => "{1} - Rules",
 
 'multiquote_external_one' => "You have selected one post from another thread.",

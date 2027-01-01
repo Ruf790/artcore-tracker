@@ -186,6 +186,7 @@ function build_postbit_footer(array $post): string
     return '<div class="pb-foot">'
          . $post['button_multiquote']
          . ($post['button_react'] ?? '')
+         . ($post['button_bookmark'] ?? '')
          . $post['button_rep']
          . ($post['button_solve'] ?? '')
          . '<span class="pb-foot__sp"></span>'
@@ -754,6 +755,12 @@ if (empty($post['pid'])) $post['pid'] = 0;
     [$post['reactions'], $post['button_react']] = ($post_type == 0 && (int)($post['visible'] ?? 1) === 1)
         ? postbit_reactions($pid)
         : ['', ''];
+
+    // Закладка с заметкой (include/functions_post_bookmarks.php): только посты темы
+    if ($post_type == 0 && (int)($post['visible'] ?? 1) === 1) {
+        require_once INC_PATH . '/functions_post_bookmarks.php';
+        $post['button_bookmark'] = pbm_button($pid);
+    }
 
     // Лучший ответ — только в теме (не в предпросмотре, ЛС и объявлениях)
     [$best_class, $best_tag, $post['button_solve']] = $post_type == 0 ? postbit_solved($post, $thread) : ['', '', ''];

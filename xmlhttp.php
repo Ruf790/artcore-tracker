@@ -110,6 +110,8 @@ function handleXmlHttpAction(): void
     match ($artcore->input['action']) {
         'get_users' => handleGetUsers(),
         'user_card' => handleUserCard(),
+        'thread_preview' => handleThreadPreview(),
+        'post_bookmark' => handlePostBookmark(),
         'get_multiquoted' => handleGetMultiquoted(),
         'edit_post' => handleEditPost(),
         'edit_subject' => handleEditSubject(),
@@ -512,6 +514,32 @@ function handleUserCard(): void
     header("Content-type: application/json; charset={$charset}");
     echo json_encode(['html' => user_card_html($artcore->get_input('uid', ArtCore::INPUT_INT))]);
     exit;
+}
+
+/**
+ * The beginning of a thread on hover over its title (include/functions_thread_preview.php, scripts/thread_preview.js)
+ */
+function handleThreadPreview(): void
+{
+    global $artcore, $lang, $charset;
+
+    xmlhttp_require_login();
+
+    require_once INC_PATH . '/functions_thread_preview.php';
+    $lang->load('forumdisplay');
+    header("Content-type: application/json; charset={$charset}");
+    echo json_encode(['html' => thread_preview_html($artcore->get_input('tid', ArtCore::INPUT_INT))], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    exit;
+}
+
+/**
+ * Save or remove a post bookmark (include/functions_post_bookmarks.php, scripts/post_bookmarks.js)
+ */
+function handlePostBookmark(): void
+{
+    xmlhttp_require_login();
+    require_once INC_PATH . '/functions_post_bookmarks.php';
+    pbm_ajax();
 }
 
 /**

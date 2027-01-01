@@ -228,6 +228,7 @@ function usercp_menu_misc(): void
         . ucp_nav_link('usercp.php?action=forumsubscriptions', 'fa-solid fa-eye',         $lang->usercpnav['ucp_nav_forum_subscriptions'], 'info')
         . '<div class="st-unav__sep"></div>'
         . ucp_nav_link('usercp.php?action=bookmarks',          'fa-solid fa-bookmark',    $lang->usercpnav['ucp_nav_book'], 'danger')
+        . ucp_nav_link('usercp.php?action=postbookmarks',      'fa-solid fa-bookmark',    $lang->usercpnav['ucp_nav_postbook'], 'warning')
         . ucp_nav_link('usercp.php?action=manage_files',       'fa-solid fa-folder-open', $lang->usercpnav['ucp_nav_my_files'] ?? 'My Files', 'muted')
         . '<div class="st-unav__sep"></div>'
         . ucp_nav_link($profile_link, 'fa-solid fa-id-card-clip', $lang->usercpnav['ucp_nav_view_profile'], 'primary',

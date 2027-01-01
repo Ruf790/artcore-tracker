@@ -713,6 +713,10 @@ try {
     $GLOBALS['postbit_reactions'] = [];
 }
 
+// Закладки пользователя на посты страницы — одним запросом
+require_once INC_PATH . '/functions_post_bookmarks.php';
+$GLOBALS['postbit_bookmarks'] = pbm_load($pid_list);
+
 // Ссылки «История правок» — персоналу
 $GLOBALS['postbit_edits'] = post_edit_counts($pid_list);
 
@@ -938,10 +942,13 @@ $test           = get_forum_link($fid);
 
 stdhead($thread['subject']);
 
-echo '<link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/st-ui.css?ver=4">';
+echo '<link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/st-ui.css?ver=63">';
 echo '<link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/showthread.css?ver=41">';
 require_once INC_PATH . '/functions_usercard.php';
 echo user_card_assets();   // карточка при наведении на ник
+if ($GLOBALS['postbit_bookmarks'] !== null) {
+    echo pbm_assets();   // закладки на посты
+}
 echo '<script src="' . $BASEURL . '/scripts/ignor.js"></script>';
 echo '<script src="' . $BASEURL . '/scripts/showthread.js?ver=8"></script>';
 
@@ -1059,7 +1066,8 @@ function render_thread_head(array $thread, array $forum, string $forum_link, obj
         default => ['st-soft-primary', 'fa-comments'],
     };
 
-    $badges = '';
+    require_once INC_PATH . '/functions_labels.php';
+    $badges = label_badge((int)($thread['prefix'] ?? 0), (int)$thread['fid']);
     if ($sticky) {
         $badges .= '<span class="st-badge st-soft-warning"><i class="fa-solid fa-thumbtack"></i>' . ($lang->showthread['th_sticky'] ?? 'Sticky') . '</span>';
     }
