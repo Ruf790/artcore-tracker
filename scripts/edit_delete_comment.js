@@ -388,6 +388,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const editBtn       = document.getElementById('confirmEditComment');
     const deleteBtn     = document.getElementById('confirmDeleteComment');
     const editTextarea  = document.getElementById('editCommentText');
+    const editReason    = document.getElementById('editCommentReason');
 
     // Защита: если модалок нет на странице — выходим
     if (!editModalEl || !deleteModalEl) return;
@@ -414,6 +415,7 @@ document.addEventListener('DOMContentLoaded', function () {
             commentToEditId = editTrigger.dataset.commentid;
             torrentId       = editTrigger.dataset.torrentid;
             if (editTextarea) editTextarea.value = editTrigger.getAttribute('data-commenttext') || '';
+            if (editReason) editReason.value = '';   // у каждой правки своя причина
             updatePreview();
             editModal.show();
             return;
@@ -452,7 +454,7 @@ document.addEventListener('DOMContentLoaded', function () {
             headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
             credentials: 'same-origin',
      
-			body: JSON.stringify({ pid: commentToEditId, tid: torrentId, text, my_post_key: window.my_post_key || '' }),
+			body: JSON.stringify({ pid: commentToEditId, tid: torrentId, text, reason: editReason?.value.trim() || '', my_post_key: window.my_post_key || '' }),
         })
         .then(res => res.json())
         .then(data => {

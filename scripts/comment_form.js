@@ -7,9 +7,9 @@ document.addEventListener('DOMContentLoaded', function () {
     /* ── Char counter ─────────────────────────────────── */
     const textarea  = document.getElementById('commentText');
     const charCount = document.getElementById('charCount');
-    const maxLength = 500;
+    const maxLength = textarea ? textarea.maxLength : -1;   // comment.php; у стаффа атрибута нет (-1)
 
-    if (textarea && charCount) {
+    if (textarea && charCount && maxLength > 0) {
         textarea.addEventListener('input', function () {
             const len = this.value.length;
             charCount.textContent = len + ' / ' + maxLength;

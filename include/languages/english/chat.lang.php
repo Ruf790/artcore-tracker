@@ -73,6 +73,7 @@ $language['chat'] = array(
     'badge_edited_by'   => 'edited by {1}',
     'reply_gone_srv'    => 'message deleted',
     'tip_only_user'     => 'Only messages of {1}',
+    'err_rep_own'        => 'You cannot handle a report about your own message.',
 
     // ── JS ──
     'js_cancel'       => 'Cancel',

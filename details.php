@@ -326,8 +326,90 @@ $lang->load('upload');
 
 require_once(INC_PATH . '/functions_mkprettytime.php');
 
+// ── Другие версии: раздачи с тем же IMDb ────────────────────────────────────
+$OtherVersions = '';
+$dt_ver_ids    = [];
+
+if (preg_match('~/title/(tt\d{6,10})(?!\d)~', (string)$Torrent['t_link'], $dt_ver_m)) {
+    // Выражение с CAST должно слово в слово совпадать с индексом imdb_id (sql/torrents_imdb_index.sql),
+    // иначе MySQL его не использует. Без индекса всё работает, но читает таблицу целиком.
+    $dt_ver_q = $db->sql_query_prepared("
+        SELECT t.id, t.name, t.category, t.size, t.added, t.seeders, t.leechers,
+               t.free, t.silver, t.thirtypercent, t.doubleupload, t.isnuked, t.WhyNuked, t.isrequest, t.sticky,
+               c.name AS catname, c.icon AS caticon, mi.mediainfo
+        FROM torrents t
+        LEFT JOIN categories c          ON c.id = t.category
+        LEFT JOIN torrents_mediainfo mi ON mi.torrent_id = t.id
+        WHERE CAST(REGEXP_SUBSTR(t.t_link, '(?<=/title/)tt[0-9]{6,10}') AS CHAR(12) CHARACTER SET utf8mb4) = ?
+          AND t.id <> ?
+          AND t.visible = 'yes'
+          AND t.banned = 'no'
+        ORDER BY t.seeders DESC, t.id DESC
+        LIMIT 30
+    ", [$dt_ver_m[1], $id]);
+
+    $dt_ver_rows = '';
+    while ($dt_ver_q && ($ver = $db->fetch_array($dt_ver_q))) {
+        require_once INC_PATH . '/functions_mediainfo.php';
+        require_once INC_PATH . '/functions_bookmark.php';
+
+        $dt_ver_ids[] = (int)$ver['id'];
+
+        // 2160p, HDR, HEVC, Atmos — из MediaInfo, если он заполнен
+        $ver_chips = '';
+        $ver_mi    = trim((string)$ver['mediainfo']) !== '' ? mi_find(trim((string)$ver['mediainfo'])) : null;
+        foreach ($ver_mi !== null ? mi_chips(mi_data($ver_mi)) : [] as $ver_chip) {
+            $ver_chips .= '<span class="dt-chip dt-chip--tech">' . htmlspecialchars($ver_chip) . '</span>';
+        }
+
+        $dt_ver_rows .= '
+                    <tr>
+                        <td class="text-center">' . ($ver['catname'] === null ? '' : '<a href="' . get_category_link($ver['category']) . '" class="link-secondary" title="' . htmlspecialchars_uni($ver['catname']) . '" aria-label="' . htmlspecialchars_uni($ver['catname']) . '"><i class="' . htmlspecialchars((string)$ver['caticon']) . '"></i></a>') . '</td>
+                        <td>
+                            <a href="' . get_torrent_link($ver['id']) . '" class="fw-semibold text-break text-decoration-none">' . htmlspecialchars_uni($ver['name']) . '</a>
+                            <span class="ms-1">' . GetTorrentTags($ver) . '</span>
+                            ' . ($ver_chips !== '' ? '<div class="dt-chips mt-1">' . $ver_chips . '</div>' : '') . '
+                        </td>
+                        <td class="text-nowrap text-end">' . mksize($ver['size']) . '</td>
+                        <td class="text-nowrap text-end d-none d-md-table-cell">' . my_datee('d.m.Y', $ver['added']) . '</td>
+                        <td class="text-end text-success fw-semibold">' . ts_nf($ver['seeders']) . '</td>
+                        <td class="text-end text-danger fw-semibold">' . ts_nf($ver['leechers']) . '</td>
+                    </tr>';
+    }
+
+    if ($dt_ver_rows !== '') {
+        $ver_th = static fn(string $key): string => htmlspecialchars((string)$lang->details[$key], ENT_QUOTES);
+        $OtherVersions = '
+        <section class="st-card">
+            <div class="st-card__head">
+                <span class="st-ico st-soft-info"><i class="fa-solid fa-clone"></i></span>
+                ' . htmlspecialchars($lang->details['sec_other_versions'] ?? 'Other versions') . '
+                <span class="st-badge st-soft-muted ms-auto">' . count($dt_ver_ids) . '</span>
+            </div>
+            <div class="st-card__body py-2 table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead>
+                        <tr class="small">
+                            <th scope="col"><span class="visually-hidden">' . $ver_th('lbl_category') . '</span></th>
+                            <th scope="col" class="w-100">' . htmlspecialchars($lang->details['lbl_version_name'] ?? 'Name') . '</th>
+                            <th scope="col" class="text-end">' . $ver_th('size') . '</th>
+                            <th scope="col" class="text-end d-none d-md-table-cell">' . $ver_th('lbl_uploaded') . '</th>
+                            <th scope="col" class="text-end" title="' . $ver_th('stat_seeders') . '"><i class="fa-solid fa-arrow-up text-success" aria-hidden="true"></i><span class="visually-hidden">' . $ver_th('stat_seeders') . '</span></th>
+                            <th scope="col" class="text-end" title="' . $ver_th('stat_leechers') . '"><i class="fa-solid fa-arrow-down text-danger" aria-hidden="true"></i><span class="visually-hidden">' . $ver_th('stat_leechers') . '</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>' . $dt_ver_rows . '
+                    </tbody>
+                </table>
+            </div>
+        </section>';
+    }
+}
+
 // ── Similar torrents ────────────────────────────────────────────────────────
+// Раздачи из «Других версий» здесь не повторяем
 $SimilarTorrents = '';
+$dt_sim_skip     = [$id, ...$dt_ver_ids];
 $Torrent_name    = $Torrent['name'];
 
 // Убираем операторы BOOLEAN MODE: "Spider-Man" не должно значить «Spider без Man»
@@ -343,7 +425,7 @@ if ($ft !== '') {
         LEFT JOIN categories c ON (c.id = t.category)
         LEFT JOIN users u ON (t.owner = u.id)
         WHERE MATCH(t.name) AGAINST(? IN BOOLEAN MODE)
-          AND t.id != ?
+          AND t.id NOT IN (" . implode(',', array_fill(0, count($dt_sim_skip), '?')) . ")
           AND t.visible = 'yes'
           AND t.banned = 'no'
         HAVING score > 1
@@ -351,7 +433,7 @@ if ($ft !== '') {
         LIMIT 8
     ";
 
-    $query_result = $db->sql_query_prepared($query, [$ft, $ft, $id]);
+    $query_result = $db->sql_query_prepared($query, [$ft, $ft, ...$dt_sim_skip]);
 }
 
 if ($query_result && $db->num_rows($query_result) > 0) {
@@ -489,7 +571,9 @@ foreach ($lang->details as $ags_key => $ags_val) {
 echo '<script>const AGS_LANG = ' . json_encode($ags_js_lang, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';</script>';
 
 echo '<script type="text/javascript" src="' . $BASEURL . '/scripts/toast.js?ver=2"></script>';
-echo '<script type="text/javascript" src="' . $BASEURL . '/scripts/bookmark.js?ver=21"></script>';
+echo '<script type="text/javascript" src="' . $BASEURL . '/scripts/bookmark.js?ver=22"></script>';
+require_once INC_PATH . '/functions_post_bookmarks.php';
+echo pbm_assets(true);   // окошко с заметкой к закладке
 echo '<script type="text/javascript" src="' . $BASEURL . '/scripts/details_modal.js"></script>';
 echo '<script type="text/javascript" src="' . $BASEURL . '/scripts/popover.js"></script>';
 echo '<script type="text/javascript" src="' . $BASEURL . '/scripts/details.js?ver=10"></script>';
@@ -771,6 +855,16 @@ if (isset($_GET['cerror'])) {
             }
             $cerror = sprintf($lang->global['flooderror'], $artcore->usergroup['floodlimit'], $lang->comment['floodcomment'] ?? '', "-");
             break;
+        case 4:
+        case 5:
+            if (empty($lang->comment)) {
+                $lang->load('comment');
+            }
+            require_once INC_PATH . '/datahandlers/comment.php';
+            $cerror = $_GET['cerror'] == 5
+                ? $lang->comment['commentdata_closed']
+                : ags_fmt($lang->comment['txt_too_long'], CommentDataHandler::MAX_LENGTH);
+            break;
         default: $cerror = $lang->global['error']; break;
     }
 }
@@ -832,6 +926,9 @@ $editor = insert_bbcode_editor($smilies, $BASEURL, 'message');
 $posthash = bin2hex(random_bytes(16));
 $uploader = render_attachment_uploader($posthash, (int)$artcore->user['id']);
 
+require_once INC_PATH . '/datahandlers/comment.php';
+$comment_max = CommentDataHandler::max_length();   // 0 - стафф, без лимита
+
 $showcommenttable .= '
 <section class="st-card dt-quick">
     <div class="st-card__head">
@@ -849,11 +946,11 @@ $showcommenttable .= '
         <input type="hidden" name="my_post_key" value="' . htmlspecialchars($artcore->post_code ?? '', ENT_QUOTES) . '">
         <div id="fileIdsContainer"></div>
         <div class="mb-3">
-            <label for="message" class="form-label"><i class="fa-solid fa-comment me-1"></i>' . htmlspecialchars($lang->details['lbl_your_comment']) . ' <small class="text-body-secondary">' . htmlspecialchars(ags_fmt($lang->details['hint_max_chars'], 500)) . '</small></label>
+            <label for="message" class="form-label"><i class="fa-solid fa-comment me-1"></i>' . htmlspecialchars($lang->details['lbl_your_comment']) . ($comment_max > 0 ? ' <small class="text-body-secondary">' . htmlspecialchars(ags_fmt($lang->details['hint_max_chars'], $comment_max)) . '</small>' : '') . '</label>
             <textarea class="form-control" id="message" name="message" rows="6"
-                      placeholder="' . htmlspecialchars($lang->details['ph_comment'], ENT_QUOTES) . '" maxlength="500"
+                      placeholder="' . htmlspecialchars($lang->details['ph_comment'], ENT_QUOTES) . '"' . ($comment_max > 0 ? ' maxlength="' . $comment_max . '"' : '') . '
                       aria-describedby="charCount" required></textarea>
-            <div id="charCount" class="form-text text-end">0 / 500</div>
+            <div id="charCount" class="form-text text-end">0 / ' . $comment_max . '</div>
         </div>
         <div id="message_preview" class="form-control mt-3 d-none"></div>
         ' . $uploader . '
@@ -1229,7 +1326,7 @@ if (claim_enabled() && claim_torrent_old_enough($Torrent)) {
 }
 
 $act = '<span id="bookmark' . $Torrent['id'] . '" class="dt-bm">'
-     . get_torrent_bookmark_state($artcore->user['id'], (int)$Torrent['id'])
+     . torrent_bookmark_button((int)$artcore->user['id'], (int)$Torrent['id'])
      . '</span>';
 
 // ── Подходящие открытые запросы (видят владелец раздачи и стафф) ───────────
@@ -1704,6 +1801,7 @@ $details = '
     ' . $dt_descr_card . '
 
     ' . $ShowTLINK . '
+    ' . $OtherVersions . '
     ' . $SimilarTorrents . '
 
     ' . $dt_subtitles . '

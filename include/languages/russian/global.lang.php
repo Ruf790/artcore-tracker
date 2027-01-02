@@ -746,7 +746,7 @@ $language['global'] = array(
 'today' => 'Сегодня',
 'yesterday' => 'Вчера',
 'rel_less_than' => 'Менее ',
-'rel_minutes_single' => 'минуты',
+'rel_minutes_single' => 'минуту',
 'rel_in' => 'Через ',
 'rel_ago' => 'назад',
 //'rel_time' => '<span title=\"{5}{6}\">{1}{2} {3} {4}</span>',

@@ -258,6 +258,8 @@ function delete_torrent_database_records(int $id): void
         [$id],
         1
     );
+    // История правок комментариев: таблицы тоже может ещё не быть
+    $db->sql_query_prepared("DELETE e FROM comment_edits e JOIN comments c ON c.id = e.cid WHERE c.torrent = ?", [$id], 1);
     $db->sql_query_prepared("DELETE f FROM comment_files f JOIN comments c ON c.id = f.comment_id WHERE c.torrent = ?", [$id]);
     $db->sql_query_prepared("DELETE a FROM attachments a JOIN comments c ON c.id = a.comment_id WHERE c.torrent = ?", [$id]);
 

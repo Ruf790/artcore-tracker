@@ -2481,6 +2481,7 @@ CREATE TABLE IF NOT EXISTS `bookmarks` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
   `userid` int unsigned NOT NULL DEFAULT '0',
   `torrentid` int unsigned NOT NULL DEFAULT '0',
+  `note` varchar(150) NOT NULL DEFAULT '',
   PRIMARY KEY (`id`),
   KEY `userid` (`userid`,`torrentid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -2600,6 +2601,17 @@ CREATE TABLE IF NOT EXISTS `claims` (
   KEY `claims_added` (`added`),
   KEY `claims_last_settle` (`last_settle_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `comment_edits` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `cid` int unsigned NOT NULL,
+  `uid` int unsigned NOT NULL DEFAULT '0',
+  `dateline` int unsigned NOT NULL DEFAULT '0',
+  `reason` varchar(150) NOT NULL DEFAULT '',
+  `message` text NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `cid` (`cid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `comment_files` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
@@ -3260,6 +3272,7 @@ CREATE TABLE IF NOT EXISTS `torrents` (
   KEY `category` (`category`),
   KEY `owner` (`owner`),
   KEY `visible` (`visible`,`banned`),
+  KEY `imdb_id` ((CAST(REGEXP_SUBSTR(`t_link`, '(?<=/title/)tt[0-9]{6,10}') AS CHAR(12) CHARACTER SET utf8mb4))),
   FULLTEXT KEY `name` (`name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 

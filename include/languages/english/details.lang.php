@@ -111,8 +111,11 @@ $language['details'] = array
 	'ct_reply'					=> 'Reply',
 	'report'					=> 'Report',
 	'ct_select_for_deletion'	=> 'Select for deletion',
-	'ct_edited_note'			=> 'This post was last modified: {1} by {2}',
+	'ct_edited_note'			=> 'This comment was last modified: {1} by {2}.',
 	'ct_edit_reason'			=> 'Edit reason: {1}',
+	'ct_history'				=> 'Edit history',		// posthistory.php?cid=N
+	'ct_history_merged'			=> 'Comments merged: {1}',
+	'ct_history_none'			=> 'This comment has no saved edits.',
 	'ct_select_all'				=> 'Select All',
 	'ct_merge_selected'			=> 'Merge Selected',
 	'ct_delete_selected'		=> 'Delete Selected',
@@ -407,6 +410,9 @@ $language['details'] = array
 	'ratedetails'				=> '{1} rating from {2} vote(s).',
 	'bigfile'					=> '<b>Number of files ({1}) in this torrent too high to show file-list!</b>',
 	'laction'					=> '(Last peer action: {1})',
+	'sec_other_versions'		=> 'Other versions',
+	'lbl_version_name'			=> 'Name',
+	
 
 	// ── JS: details.js ────────────────────────────────────────────────────────
 	'js_dt_nfo_copied'			=> 'NFO copied to clipboard!',

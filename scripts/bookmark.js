@@ -91,7 +91,7 @@ function updatePopoverContent(element, bookmarked) {
 
 /* ── Toggle bookmark ─────────────────────────────────────────────── */
 
-async function toggleBookmark(torrentId, element) {
+async function toggleBookmark(torrentId, element, force) {
     // Защита от двойного клика
     if (element.dataset.loading === 'true') return;
     element.dataset.loading = 'true';
@@ -108,12 +108,23 @@ async function toggleBookmark(torrentId, element) {
                 'X-Requested-With': 'XMLHttpRequest',
             },
             credentials: 'same-origin',
-            body: JSON.stringify({ action: 'toggle', id: torrentId }),
+            body: JSON.stringify({ action: 'toggle', id: torrentId, force: force ? 1 : 0 }),
         });
 
         if (!response.ok) throw new Error(t('bm_http', 'HTTP error {1}', response.status));
 
         const data = await response.json();
+
+        // У закладки есть заметка: она пропадёт вместе с закладкой, поэтому спрашиваем
+        if (data.confirm) {
+            element.innerHTML = originalHTML;
+            if (confirm(t('bm_confirm_note', 'Remove the bookmark and its note "{1}"?', data.note))) {
+                delete element.dataset.loading;
+                await toggleBookmark(torrentId, element, true);
+            }
+            return;
+        }
+
         if (!data.success) throw new Error(data.message || t('bm_failed', 'Operation failed'));
 
         if (data.bookmarked) {
@@ -145,6 +156,9 @@ document.addEventListener('click', function (e) {
     if (!el) return;
 
     e.preventDefault();
+
+    // Звезда с заметкой (страница раздачи): её клики обрабатывает post_bookmarks.js
+    if (el.classList.contains('pbm-btn') && window.agPostBookmarks) return;
 
     const torrentId = el.dataset.torrentId;
     if (!torrentId || isNaN(parseInt(torrentId, 10))) {

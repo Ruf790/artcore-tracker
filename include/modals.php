@@ -277,6 +277,7 @@ $magnetModal = '
           </div>
         </div>
         <textarea id="editCommentText" class="form-control mb-3" rows="6" placeholder="<?= htmlspecialchars($lang->details['ph_edit_comment'], ENT_QUOTES) ?>"></textarea>
+        <input type="text" id="editCommentReason" class="form-control mb-3" maxlength="150" autocomplete="off" placeholder="<?= htmlspecialchars((string)($lang->global['postbit_editreason'] ?? 'Edit Reason'), ENT_QUOTES) ?>..." aria-label="<?= htmlspecialchars((string)($lang->global['postbit_editreason'] ?? 'Edit Reason'), ENT_QUOTES) ?>">
         <h6><?= htmlspecialchars($lang->details['sec_live_preview'], ENT_QUOTES) ?></h6>
         <div id="bbcodePreview" class="border p-2 bg-light rounded" style="min-height: 100px;"></div>
       </div>

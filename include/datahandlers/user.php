@@ -18,6 +18,9 @@ class UserDataHandler extends DataHandler
     public $delete_uids = [];
     public int    $deleted_users    = 0;
 
+    /** Файлы удалённых комментариев: стираются после записи в базу */
+    private array $comment_files    = [];
+
     // ── Validation helpers ────────────────────────────────────────────────────
 
     public function verify_username(): bool
@@ -885,6 +888,7 @@ public function validate_user(): bool
         });
 
         $this->delete_avatars();
+        CommentDataHandler::delete_files($this->comment_files);
 
         update_stats(['numusers' => '-' . $this->deleted_users]);
 
@@ -915,6 +919,7 @@ public function validate_user(): bool
             return true;
         });
         $this->delete_avatars();
+        CommentDataHandler::delete_files($this->comment_files);
     }
 
     /** Файлы аватаров: только после записи в базу, откат их не вернёт. */
@@ -938,7 +943,6 @@ public function validate_user(): bool
             'privatemessages'          => 'uid',
             'snatched'                 => 'userid',
             'inactivity'               => 'userid',
-            'comments'                 => 'user',
             'bookmarks'                => 'userid',
             'peers'                    => 'userid',
             'forumsubscriptions'   => 'uid',
@@ -955,6 +959,15 @@ public function validate_user(): bool
             'subs_requests'            => 'userid', // subtitle requests (any status); bounty in escrow goes with the user
             // 'subs' is NOT here on purpose: subtitles the user uploaded stay on the torrents
         ];
+
+        // Комментарии вместе с реакциями, историей правок, вложениями, закрепом и счётчиками раздач
+        require_once INC_PATH . '/datahandlers/comment.php';
+        $cids = [];
+        $res  = $db->sql_query_prepared("SELECT id FROM comments WHERE user IN ({$ph})", $ids);
+        while ($res && ($row = $db->fetch_array($res))) {
+            $cids[] = (int)$row['id'];
+        }
+        [, $this->comment_files] = CommentDataHandler::delete_rows($cids);
 
         foreach ($tables as $table => $col) {
             [$ph, $ids] = $this->deleteUidsPlaceholders();

@@ -15,22 +15,26 @@ if (!defined('IN_TRACKER')) {
 /** Длина заметки, как у колонки note */
 const PBM_NOTE_MAX = 150;
 
-/** Подключение на странице с кнопками или списком */
-function pbm_assets(): string
+/** Подключение на странице с кнопками или списком. $torrents — закладки раздач (details.php, usercp.php?action=bookmarks) */
+function pbm_assets(bool $torrents = false): string
 {
     global $BASEURL, $artcore, $lang;
 
     $lang->load('postbookmarks');
     $L    = $lang->postbookmarks;
     $base = htmlspecialchars((string)$BASEURL, ENT_QUOTES);
-    $cfg  = ['endpoint' => $BASEURL . '/xmlhttp.php', 'key' => (string)$artcore->post_code, 'max' => PBM_NOTE_MAX, 'lang' => []];
+    $cfg  = ['endpoint' => $BASEURL . '/xmlhttp.php', 'key' => (string)$artcore->post_code, 'max' => PBM_NOTE_MAX, 'torrent' => $BASEURL . '/bookmark.php', 'lang' => []];
     foreach (['btn_add', 'btn_on', 'pop_saved', 'pop_note', 'note_ph', 'note_hint', 'btn_done', 'btn_remove', 'confirm_remove', 'err_network'] as $k) {
         $cfg['lang'][$k] = (string)$L[$k];
+    }
+    if ($torrents) {
+        $cfg['lang']['note_ph']  = (string)($L['note_ph_torrent'] ?? 'For example: wait for 4K');
+        $cfg['lang']['btn_note'] = (string)($L['btn_note'] ?? 'Add a note');
     }
 
     return '<link rel="stylesheet" href="' . $base . '/include/templates/default/style/post_bookmarks.css?ver=1">'
          . '<script>window.AGS_PBM = ' . json_encode($cfg, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';</script>'
-         . '<script src="' . $base . '/scripts/post_bookmarks.js?ver=1" defer></script>';
+         . '<script src="' . $base . '/scripts/post_bookmarks.js?ver=2" defer></script>';
 }
 
 /** Закладки текущего пользователя на эти посты: [pid => заметка]. null — гость или таблицы ещё нет: кнопок не будет. */

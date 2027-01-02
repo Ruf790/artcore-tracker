@@ -55,7 +55,7 @@ function processBookmarkToggle(): never
     $action = $requestData['action'] ?? '';
     $torrentid = filter_var($requestData['id'] ?? 0, FILTER_VALIDATE_INT);
     
-    if ($action !== 'toggle') {
+    if (!in_array($action, ['toggle', 'save', 'remove'], true)) {
         sendJsonResponse(400, ['success' => false, 'message' => 'Invalid action']);
     }
     
@@ -70,6 +70,11 @@ function processBookmarkToggle(): never
     
     $user_id = (int)$artcore->user['id'];
     
+    // Окошко с заметкой (scripts/post_bookmarks.js)
+    if ($action !== 'toggle') {
+        processBookmarkNote($action, $torrentid, $user_id, $requestData);
+    }
+
     // Check if torrent exists
     $torrentExists = $db->sql_query_prepared("SELECT id FROM torrents WHERE id = ?", [$torrentid]);
     if ($db->num_rows($torrentExists) === 0) {
@@ -85,6 +90,23 @@ function processBookmarkToggle(): never
     $isBookmarked = $db->num_rows($bookmarkExists) > 0;
     
     if ($isBookmarked) {
+        // Вместе с закладкой пропадёт и заметка: сначала спрашиваем (bookmark.js повторит запрос с force).
+        // Колонки note ещё нет — запрос вернёт false, работаем как раньше
+        $noteQuery = $db->sql_query_prepared(
+            "SELECT note FROM bookmarks WHERE torrentid = ? AND userid = ? AND note <> '' LIMIT 1",
+            [$torrentid, $user_id],
+            1
+        );
+        $noteRow = $noteQuery ? $db->fetch_array($noteQuery) : null;
+        if ($noteRow && empty($requestData['force'])) {
+            sendJsonResponse(200, [
+                'success' => false,
+                'confirm' => true,
+                'note'    => (string)$noteRow['note'],
+                'message' => 'This bookmark has a note'
+            ]);
+        }
+
         // Remove bookmark
         $db->sql_query_prepared(
             "DELETE FROM bookmarks WHERE torrentid = ? AND userid = ?",
@@ -112,6 +134,48 @@ function processBookmarkToggle(): never
             'html' => '<i class="fa-solid fa-star fa-lg" style="color: #ffc107;"></i>'
         ]);
     }
+}
+
+/**
+ * Закладка с заметкой: save — поставить и / или записать заметку, remove — убрать.
+ * Без поля note заметка не меняется: первый клик не сотрёт то, что записано в другой вкладке.
+ */
+function processBookmarkNote(string $action, int $torrentid, int $user_id, array $requestData): never
+{
+    global $db, $lang;
+
+    $lang->load('postbookmarks');
+    $key = $requestData['my_post_key'] ?? '';
+    if (!is_string($key) || !verify_post_check($key, true)) {
+        sendJsonResponse(200, ['ok' => false, 'error' => $lang->postbookmarks['err_token']]);
+    }
+
+    if ($action === 'remove') {
+        $db->sql_query_prepared("DELETE FROM bookmarks WHERE torrentid = ? AND userid = ?", [$torrentid, $user_id]);
+        sendJsonResponse(200, ['ok' => true]);
+    }
+
+    $query = $db->sql_query_prepared("SELECT id FROM torrents WHERE id = ?", [$torrentid]);
+    if (!$query || !$db->fetch_array($query)) {
+        sendJsonResponse(200, ['ok' => false, 'error' => $lang->global['notorrentid']]);
+    }
+
+    $note = $requestData['note'] ?? null;
+    if ($note !== null) {
+        $note = is_string($note) ? trim(preg_replace('~\s+~u', ' ', $note) ?? '') : '';
+        $note = mb_substr($note, 0, 150);   // как колонка note
+    }
+
+    $query = $db->sql_query_prepared("SELECT note FROM bookmarks WHERE torrentid = ? AND userid = ? LIMIT 1", [$torrentid, $user_id]);
+    $row   = $query ? $db->fetch_array($query) : null;
+
+    if (!$row) {
+        $db->sql_query_prepared("INSERT INTO bookmarks (torrentid, userid, note) VALUES (?, ?, ?)", [$torrentid, $user_id, $note ?? '']);
+    } elseif ($note !== null) {
+        $db->sql_query_prepared("UPDATE bookmarks SET note = ? WHERE torrentid = ? AND userid = ?", [$note, $torrentid, $user_id]);
+    }
+
+    sendJsonResponse(200, ['ok' => true, 'note' => $note ?? (string)($row['note'] ?? '')]);
 }
 
 /**

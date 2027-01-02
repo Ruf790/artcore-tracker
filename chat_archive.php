@@ -26,8 +26,9 @@ $h = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_HTML5
 $t = static fn(string $key, string $fallback, string|int ...$args): string => $h(chat_t($key, $fallback, ...$args));
 
 // ── Reports: actions (POST → redirect, so F5 never repeats one) ─────────────
+// Only forms with "act": the "go to page" box of multipage() is a POST form too
 $view = ($_GET['view'] ?? '') === 'reports' ? 'reports' : 'messages';
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['act'])) {
     $back = 'chat_archive.php?view=reports';
     if (!verify_post_check((string)($_POST['my_post_key'] ?? ''), true)) {
         header('Location: ' . $back . '&done=token');
@@ -39,15 +40,17 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $myId  = (int)$artcore->user['id'];
     $done  = 'none';
 
-    // Only a reported message can be acted on from here
-    $rq = $db->sql_query_prepared('SELECT 1 FROM chat_reports WHERE msg_id = ? LIMIT 1', [$msgId]);
+    // Only a message with an open report can be acted on: a stale page must not redo what a colleague did
+    $rq = $db->sql_query_prepared('SELECT 1 FROM chat_reports WHERE msg_id = ? AND handled_at = 0 LIMIT 1', [$msgId]);
     if ($msg && $rq && $db->num_rows($rq) > 0) {
         $closeAll = static function () use ($db, $msgId, $myId): void {
             $db->sql_query_prepared('UPDATE chat_reports SET handled_by = ?, handled_at = ? WHERE msg_id = ? AND handled_at = 0', [$myId, TIMENOW, $msgId]);
         };
         $author = (string)($msg['username'] ?? ('#' . $msg['uid']));
 
-        if ($act === 'close') {
+        if ((int)$msg['uid'] === $myId) {
+            $done = 'own';                       // a report about yourself is for somebody else to handle
+        } elseif ($act === 'close') {
             $closeAll();
             write_log("[Chat] report on private message #{$msgId} of {$author} closed by {$artcore->user['username']}");
             $done = 'closed';
@@ -122,6 +125,7 @@ $doneMsg  = match ((string)($_GET['done'] ?? '')) {
     'deleted' => ['success', chat_t('flash_rep_deleted', 'The message is deleted and the report closed.')],
     'banned'  => ['success', chat_t('flash_rep_banned', 'The author is banned from the chat and the report closed.')],
     'cantban' => ['danger',  chat_t('err_ban_staff', 'You cannot ban a member of staff of your rank or higher.')],
+    'own'     => ['danger',  chat_t('err_rep_own', 'You cannot handle a report about your own message.')],
     'token'   => ['danger',  chat_t('err_token', 'Security token expired. Reload the page.')],
     'none'    => ['warning', chat_t('flash_rep_none', 'The report was not found (maybe somebody already handled it).')],
     default   => null,

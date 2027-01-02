@@ -49,6 +49,24 @@ $ue = static function (string $key, string $fallback, string|int ...$args) use (
 };
 
 
+/** Раздача для сравнения «до / после»: по ней в журнал пишется, что изменили. */
+$torrentState = static function (int $tid) use ($db): ?array {
+    $q = $db->sql_query_prepared(
+        "SELECT t.owner, t.name, t.descr, t.tags, t.category, t.info_hash, t.t_link, t.t_image, t.t_image2,
+                t.anonymous, t.isrequest, t.allowcomments, t.free, t.silver, t.doubleupload, t.thirtypercent,
+                t.sticky, t.isnuked, t.WhyNuked, c.name AS catname, mi.mediainfo, n.nfo,
+                (SELECT COUNT(*) FROM screenshots s WHERE s.torrent_id = t.id) AS shots
+         FROM torrents t
+         LEFT JOIN categories c          ON c.id = t.category
+         LEFT JOIN torrents_mediainfo mi ON mi.torrent_id = t.id
+         LEFT JOIN torrents_nfo n        ON n.torrent_id = t.id
+         WHERE t.id = ?
+         LIMIT 1",
+        [$tid]
+    );
+    return ($q ? $db->fetch_array($q) : null) ?: null;
+};
+
 /** Чей это passkey — для журнала. Сам ключ в лог не пишем: это секрет другого аккаунта. */
 $passkeyOwner = static function (string $passkey) use ($db): string {
     $q   = $db->sql_query_prepared("SELECT id FROM users WHERE passkey = ? LIMIT 1", [$passkey]);
@@ -456,6 +474,49 @@ if (isset($_GET['action']) && $_GET['action'] === 'check_passkey' && $_SERVER['R
 
 
 
+// Раздачи с тем же IMDb: подсказка под полем ссылки. Только показывает, загрузку не запрещает
+if (($_GET['action'] ?? '') === 'check_imdb')
+{
+    header('Content-Type: application/json; charset=utf-8');
+
+    $imdbId = is_string($_GET['imdb_id'] ?? null) ? strtolower($_GET['imdb_id']) : '';
+    if (!preg_match('/^tt\d{6,10}$/D', $imdbId)) {
+        echo json_encode(['total' => 0, 'items' => []]);
+        exit;
+    }
+
+    // t_link хранит всю карточку IMDb, в ней одна ссылка /title/tt…/. LIKE отсеивает быстро,
+    // REGEXP не даёт tt1234567 совпасть с tt12345678. Скрытые (banned) видит только персонал.
+    $q = $db->sql_query_prepared(
+        "SELECT t.id, t.name, t.size, t.seeders, t.leechers, t.added, c.name AS category_name, COUNT(*) OVER () AS total
+         FROM torrents t
+         LEFT JOIN categories c ON c.id = t.category
+         WHERE t.t_link LIKE ? AND t.t_link REGEXP ? AND t.id <> ?" . (is_mod($artcore->usergroup) ? '' : " AND t.banned = 'no'") . "
+         ORDER BY t.seeders DESC, t.id DESC
+         LIMIT 5",
+        ["%/title/{$imdbId}%", "/title/{$imdbId}([^0-9]|$)", (int)($_GET['exclude'] ?? 0)]
+    );
+
+    $total = 0;
+    $items = [];
+    while ($q && ($row = $db->fetch_array($q))) {
+        $total   = (int)$row['total'];
+        $items[] = [
+            'name'     => (string)$row['name'],
+            'link'     => get_torrent_link((int)$row['id']),
+            'category' => (string)$row['category_name'],
+            'size'     => mksize((float)$row['size']),
+            'seeders'  => (int)$row['seeders'],
+            'leechers' => (int)$row['leechers'],
+            'added'    => strip_tags((string)my_datee($dateformat, $row['added'])),
+        ];
+    }
+
+    echo json_encode(['total' => $total, 'items' => $items], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    exit;
+}
+
+
 // Получение данных IMDb по URL
 if (isset($_GET['action']) && $_GET['action'] === 'get_imdb_data' && $_SERVER['REQUEST_METHOD'] === 'GET')
 {
@@ -577,8 +638,7 @@ $isEdit        = isset($_POST['EditTorrent']) && !empty($_POST['EditTorrentID'])
 $EditTorrentID = $isEdit ? (int)$_POST['EditTorrentID'] : 0;
 $oldTorrent    = null;
 if ($isEdit) {
-    $ownerCheck_q = $db->sql_query_prepared("SELECT owner, t_image, t_image2 FROM torrents WHERE id = ?", [$EditTorrentID]);
-    $oldTorrent   = $ownerCheck_q ? $db->fetch_array($ownerCheck_q) : null;
+    $oldTorrent = $torrentState($EditTorrentID);
     if (!$oldTorrent || (!$is_mod && (int)$artcore->user['id'] !== (int)$oldTorrent['owner'])) {
         write_log(sprintf(
             'Security: user %s attempted to edit torrent #%d without permission (not the owner, not a moderator). Actual owner id: %s',
@@ -723,6 +783,61 @@ function ags_temp_image(string $source, bool $isUpload, string $dir, ArrayObject
     if (!@rename($raw, $path)) return null;
 
     return recode_image_file($path, $info['mime']) !== false ? $path : null;
+}
+
+
+/**
+ * Что изменилось в раздаче — текст для журнала, '' если ничего.
+ * У длинных полей (описание, MediaInfo, NFO) пишем только сам факт: текст раздувал бы журнал.
+ * $newPosters — номера картинок, которые загрузили заново: имя файла при замене обычно то же самое.
+ */
+function ags_torrent_changes(array $old, array $new, array $newPosters): string
+{
+    // Скобки меняем, чтобы [img] или [url] из названия не сработали на странице журнала
+    $val  = static fn(mixed $v): string => '«' . htmlspecialchars_uni(strtr(mb_strimwidth(trim((string)$v), 0, 120, '…'), '[]', '()')) . '»';
+    $text = static fn(mixed $v): string => trim(str_replace("\r\n", "\n", (string)$v));
+    // В t_link лежит вся карточка IMDb, рейтинг в ней меняется сам — сравниваем только номер
+    $imdb = static fn(mixed $v): string => preg_match('~/title/(tt\d+)~', (string)$v, $m) ? $m[1] : '';
+    $out  = [];
+
+    foreach (['name' => 'name', 'catname' => 'category', 'tags' => 'tags', 'WhyNuked' => 'nuke reason'] as $col => $label) {
+        if ($col === 'WhyNuked' && $new['isnuked'] !== 'yes') {
+            continue;
+        }
+        if ($text($old[$col]) !== $text($new[$col])) {
+            $out[] = "{$label} {$val($old[$col])} → {$val($new[$col])}";
+        }
+    }
+    if ($imdb($old['t_link']) !== $imdb($new['t_link'])) {
+        $out[] = 'IMDb ' . ($imdb($old['t_link']) ?: '—') . ' → ' . ($imdb($new['t_link']) ?: '—');
+    }
+    foreach (['descr' => 'description', 'mediainfo' => 'MediaInfo', 'nfo' => 'NFO', 'info_hash' => '.torrent file'] as $col => $label) {
+        if ($text($old[$col]) !== $text($new[$col])) {
+            $out[] = $label . match (true) {
+                $text($old[$col]) === '' => ' added',
+                $text($new[$col]) === '' => ' removed',
+                default                  => '',
+            };
+        }
+    }
+    foreach ([1 => 't_image', 2 => 't_image2'] as $slot => $col) {
+        if (in_array($slot, $newPosters, true) || (string)$old[$col] !== (string)$new[$col]) {
+            $out[] = 'image ' . $slot . ((string)$new[$col] === '' ? ' removed' : '');
+        }
+    }
+    if ((int)$old['shots'] !== (int)$new['shots']) {
+        $out[] = 'screenshots ' . (int)$old['shots'] . ' → ' . (int)$new['shots'];
+    }
+    foreach ([
+        'free' => 'Free', 'silver' => 'Silver', 'doubleupload' => '2x', 'thirtypercent' => '30%', 'sticky' => 'sticky',
+        'isnuked' => 'nuked', 'anonymous' => 'anonymous', 'isrequest' => 'request', 'allowcomments' => 'comments',
+    ] as $col => $label) {
+        if ((string)$old[$col] !== (string)$new[$col]) {
+            $out[] = $label . ($new[$col] === 'yes' ? ' on' : ' off');
+        }
+    }
+
+    return implode(', ', $out);
 }
 
 
@@ -1600,16 +1715,16 @@ foreach (array_keys($ags_tmp->getArrayCopy()) as $key) {
 
     if ($isEdit) 
 	{
-		write_log( sprintf($lang->upload['editedtorrent'], '[URL='.$BASEURL."/".get_torrent_link($EditTorrentID).']<font color=red>' . htmlspecialchars_uni($torrentName) . '</font>[/URL]', '[URL='.$BASEURL . '/'.get_profile_link($artcore->user['id']).']' . format_name($artcore->user['username'],$artcore->user['usergroup']) . '[/URL]'));
-		
-		
+        // Что изменили: сравниваем с тем, что теперь в базе
+        $now     = $torrentState($NewTID);
+        $changes = $now ? ags_torrent_changes($oldTorrent, $now, array_keys($newPosters)) : '';
+
+        write_log(sprintf($lang->upload['editedtorrent'], '[URL='.$BASEURL."/".get_torrent_link($EditTorrentID).']<font color=red>' . htmlspecialchars_uni($torrentName) . '</font>[/URL]', '[URL='.$BASEURL . '/'.get_profile_link($artcore->user['id']).']' . format_name($artcore->user['username'],$artcore->user['usergroup']) . '[/URL]') . ($changes !== '' ? ': ' . $changes : ''), 'torrent');
 
         // Старые файлы постеров: картинку убрали или вместо 5.jpg теперь 5.png
-        $q   = $db->sql_query_prepared("SELECT t_image, t_image2 FROM torrents WHERE id = ?", [$NewTID]);
-        $now = $q ? $db->fetch_array($q) : null;
         foreach (['t_image', 't_image2'] as $column) {
             $oldPoster = (string)$oldTorrent[$column];
-            $used      = array_map(static fn($u): string => basename((string)parse_url((string)$u, PHP_URL_PATH)), $now ?: []);
+            $used      = array_map(static fn($u): string => basename((string)parse_url((string)$u, PHP_URL_PATH)), $now ? [$now['t_image'], $now['t_image2']] : []);
             if ($now && $oldPoster !== '' && !in_array(basename((string)parse_url($oldPoster, PHP_URL_PATH)), $used, true)) {
                 ags_delete_own_poster($oldPoster, $BASEURL);
             }
@@ -2359,6 +2474,11 @@ if ($isEdit) {
                 </div>
                 <div class="st-meta mt-1"><?= $lang->upload['imdb_hint'] ?></div>
 
+                <!-- Раздачи с тем же IMDb (upload_torrent.js, checkImdbDupes) -->
+                <div id="imdbDupes" class="alert alert-warning small mt-2 mb-0" role="status" hidden
+                     data-seeders="<?= htmlspecialchars($lang->global['seeders']) ?>"
+                     data-leechers="<?= htmlspecialchars($lang->global['leechers']) ?>"></div>
+
                 <div id="imdbPreview" class="up-sub mt-2" style="display:none;">
                     <div class="d-flex gap-3 align-items-start">
                         <div id="imdbPosterPreview" class="up-imdb-poster" style="display:none;">
@@ -2865,7 +2985,7 @@ https://example.com/screen3.webp"></textarea>
 
 <script src="<?= $BASEURL ?>/scripts/swal-notify.js?ver=2"></script>
 <script src="<?= $BASEURL ?>/scripts/Sortable.min.js"></script>
-<script src="<?= $BASEURL ?>/scripts/upload_torrent.js?ver=234"></script>
+<script src="<?= $BASEURL ?>/scripts/upload_torrent.js?ver=235"></script>
 <script src="<?= $BASEURL ?>/scripts/upload_preview.js?ver=1"></script>
 <script src="<?= $BASEURL ?>/scripts/tags_category.js?ver=22"></script>
 <script src="<?= $BASEURL ?>/scripts/mediainfo_builder.js?ver=4"></script>

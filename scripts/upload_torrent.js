@@ -2583,6 +2583,77 @@ function applyImdbToDescription() {
     showToast(ut('imdb_added', 'IMDb info added to the description!'), 'success');
 }
 
+// ====== РАЗДАЧИ С ТЕМ ЖЕ IMDB ======
+// Подсказка под полем ссылки: такой фильм или сериал уже есть. Загрузку не блокирует.
+var imdbDupesId = ''; // для какого tt… сейчас показана подсказка
+
+function checkImdbDupes(url) {
+    var box = document.getElementById('imdbDupes');
+    if (!box) return;
+
+    var m  = url.match(/imdb\.com\/(?:[a-z-]+\/)?title\/(tt\d{6,10})(?!\d)/i);
+    var id = m ? m[1].toLowerCase() : '';
+    if (id === imdbDupesId) return;
+    imdbDupesId = id;
+    box.hidden  = true;
+    if (!id) return;
+
+    // При редактировании сама раздача в список не попадает
+    var editInput = document.querySelector('input[name="EditTorrentID"]');
+
+    fetch('upload.php?action=check_imdb&imdb_id=' + id + '&exclude=' + (editInput ? editInput.value : 0))
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+            // Ссылку успели поменять — этот ответ уже не нужен
+            if (id === imdbDupesId && data.total > 0) renderImdbDupes(box, data);
+        })
+        .catch(function(e) {
+            console.error('IMDb duplicates check error:', e);
+            if (id === imdbDupesId) imdbDupesId = ''; // можно попробовать ещё раз
+        });
+}
+
+function renderImdbDupes(box, data) {
+    var count = function(cls, icon, title, n) {
+        return '<span class="' + cls + '" title="' + escapeHtml(title) + '"><i class="fa-solid ' + icon + ' me-1"></i>' + Number(n) + '</span>';
+    };
+
+    var html = '<div class="fw-semibold"><i class="fa-solid fa-clone me-1"></i>' +
+        utH('imdb_dupes', 'Already on the tracker with this IMDb: {1}', data.total) + '</div>';
+
+    data.items.forEach(function(t) {
+        html += '<div class="mt-2">' +
+            '<a href="' + escapeHtml(t.link) + '" target="_blank" rel="noopener" class="alert-link up-break">' + escapeHtml(t.name) + '</a>' +
+            '<div class="d-flex flex-wrap column-gap-3">' +
+                (t.category ? '<span>' + escapeHtml(t.category) + '</span>' : '') +
+                '<span>' + escapeHtml(t.size) + '</span>' +
+                count('text-success-emphasis', 'fa-arrow-up', box.dataset.seeders, t.seeders) +
+                count('text-danger-emphasis', 'fa-arrow-down', box.dataset.leechers, t.leechers) +
+                '<span>' + escapeHtml(t.added) + '</span>' +
+            '</div></div>';
+    });
+
+    if (data.total > data.items.length) {
+        html += '<div class="mt-2">' + utH('imdb_dupes_more', 'and {1} more', data.total - data.items.length) + '</div>';
+    }
+    html += '<div class="mt-2 pt-2 border-top border-warning-subtle">' +
+        utH('imdb_dupes_hint', 'If yours is a different version (quality, translation, season), upload it.') + '</div>';
+
+    box.innerHTML = html;
+    box.hidden = false;
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    var input = document.getElementById('imdbUrl');
+    if (!input) return;
+    var timer = null;
+    input.addEventListener('input', function() {
+        clearTimeout(timer);
+        timer = setTimeout(function() { checkImdbDupes(input.value); }, 300);
+    });
+    if (input.value) checkImdbDupes(input.value); // редактирование: ссылка уже стоит
+});
+
 // Автофетч при потере фокуса если URL валидный
 document.addEventListener('DOMContentLoaded', function() {
     var imdbInput = document.getElementById('imdbUrl');

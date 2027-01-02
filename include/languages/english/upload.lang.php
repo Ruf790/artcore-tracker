@@ -382,6 +382,12 @@ $language['upload'] = [
     'js_ut_dupe_view'         => 'View existing',
     'js_ut_th_file'           => 'File',
     'js_ut_th_size'           => 'Size',
+    
+    'js_ut_imdb_dupes'        => 'Already on the tracker with this IMDb: {1}',
+    'js_ut_imdb_dupes_more'   => 'and {1} more',
+    'js_ut_imdb_dupes_hint'   => 'If yours is a different version (quality, translation, season), upload it.',
+    
+    
 
 
     'error_details'     => 'Error details',

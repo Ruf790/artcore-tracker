@@ -15,9 +15,6 @@ define ('IN_TRACKER', true);
 define ('APP_INITIALIZED', true);
 define ('TIMENOW', time ());
 
-/** Two comments in a row by the same user are merged only within this time (seconds) */
-define('COMMENT_MERGE_SECONDS', 15 * 60);
-
   
 define ('TSDIR', dirname (__FILE__));
 define ('INC_PATH', TSDIR . '/include');
@@ -47,9 +44,6 @@ require_once INC_PATH."/class_session.php";
 $session = new session;
 $session->init();
 enforce_account_status();
-
-
-require_once INC_PATH . '/flood_check.php';
 
 
 global $artcore;
@@ -184,32 +178,6 @@ function show_msg(string $message = '', bool $error = true, string $color = 'red
 
     exit($extra . (!empty($color) ? '<font color="' . $color . '">' : '') . ($strong ? '<strong>' : '') . $message . ($strong ? '</strong>' : '') . (!empty($color) ? '</font>' : '') . $extra2);
 }
-
-/**
- * Check if comments are allowed for torrent
- */
-function allowcomments(int $torrentid = 0): bool
-{
-    global $is_mod, $db;
-
-    $sql = "SELECT allowcomments FROM torrents WHERE id = ?";
-    $params = [$torrentid];
-
-    $query = $db->sql_query_prepared($sql, $params);
-
-    if (!$db->num_rows($query)) {
-        return false;
-    }
-
-    $result = $db->fetch_array($query);
-    $allowcomments = $result['allowcomments'];
-
-    return !($allowcomments != "yes" && !$is_mod);
-}
-
-
-
-
 
 function handleRateTorrent(): void
 {
@@ -700,7 +668,7 @@ function xmlhttp_can_edit_post(array $post, array $thread, array $forum): bool
  */
 function handleEditPost(): void
 {
-    global $artcore, $db, $charset, $lang, $enableattachments;
+    global $BASEURL, $artcore, $db, $charset, $lang, $enableattachments;
 
     xmlhttp_require_login();
 
@@ -773,10 +741,10 @@ function handleEditPost(): void
             
             if ($visible == 0 && !is_mod($artcore->usergroup)) {
                 if ($thread['firstpost'] == $post['pid']) {
-                    echo json_encode(["moderation_thread" => $lang->xmlhttp['thread_moderation'], 'url' => $artcore->settings['bburl'].'/'.get_forum_link($thread['fid']), "message" => $post['message']]);
+                    echo json_encode(["moderation_thread" => $lang->xmlhttp['thread_moderation'], 'url' => $BASEURL.'/'.get_forum_link($thread['fid']), "message" => $post['message']]);
                     exit;
                 } else {
-                    echo json_encode(["moderation_post" => $lang->xmlhttp['post_moderation'], 'url' => $artcore->settings['bburl'].'/'.get_thread_link($thread['tid']), "message" => $post['message']]);
+                    echo json_encode(["moderation_post" => $lang->xmlhttp['post_moderation'], 'url' => $BASEURL.'/'.get_thread_link($thread['tid']), "message" => $post['message']]);
                     exit;
                 }
             }
@@ -1345,7 +1313,7 @@ function handleSelectAllFiltered(): void
  */
 function handleQuickComment(): void
 {
-    global $db, $artcore, $lang, $shoutboxcharset, $is_mod, $BASEURL, $ts_perpage, $kpscomment;
+    global $db, $artcore, $lang, $shoutboxcharset, $ts_perpage;
 
 	// Guests have $artcore->user with id 0 — they must not post comments
 	if ((int)($artcore->user['id'] ?? 0) <= 0) {
@@ -1357,22 +1325,8 @@ function handleQuickComment(): void
         show_msg($lang->xmlhttp['err_invalid_post_code']);
     }
 
-	
-	$query = $db->sql_query_prepared("SELECT cancomment FROM users WHERE id = ?", [$artcore->user['id']]);
-    $commentperm = $query ? $db->fetch_array($query) : null;
-    if ((int)($commentperm['cancomment'] ?? 1) === 0) 
-    {
-       show_msg($lang->xmlhttp['err_comment_not_allowed']);
-    }
-	
-
 
     $torrentid = (int)($_POST['id'] ?? 0);
-    $lang->load('comment');
-    
-    if (!allowcomments($torrentid)) {
-        show_msg($lang->comment['closed']);
-    }
 
     $text = urldecode((string)($_POST['text'] ?? ''));
     
@@ -1386,143 +1340,21 @@ function handleQuickComment(): void
         }
     }
 
-    $res = $db->sql_query_prepared("SELECT name, owner FROM torrents WHERE id = ?", [$torrentid]);
-    $arr = $res ? $db->fetch_array($res) : null;
-
-    if (!$arr) {
-        show_msg($lang->global['notorrentid']);
-    } elseif (trim($text) === '' || empty($torrentid) || !is_valid_id($torrentid)) {
-        show_msg($lang->global['dontleavefieldsblank']);
+    // Проверки, склейка за 15 минут, файлы, счётчики, бонус и уведомления - в CommentDataHandler
+    require_once INC_PATH . '/datahandlers/comment.php';
+    $handler = new CommentDataHandler('insert');
+    $handler->set_data([
+        'tid'      => $torrentid,
+        'uid'      => (int)$artcore->user['id'],
+        'message'  => $text,
+        'posthash' => is_string($_POST['posthash'] ?? null) ? $_POST['posthash'] : '',
+        'file_ids' => (array)($_POST['file_ids'] ?? []),
+    ]);
+    $saved = $handler->validate_comment() ? $handler->insert_comment() : false;
+    if ($saved === false) {
+        show_msg(implode(' ', $handler->get_friendly_errors()));
     }
-
-    $uid      = (int)$artcore->user['id'];
-    $posthash = trim((string)($_POST['posthash'] ?? ''));
-    $file_ids = array_values(array_filter(array_map('intval', (array)($_POST['file_ids'] ?? []))));
-    if ($posthash) {
-        require_once INC_PATH . '/functions_comment_attachments.php';
-    }
-
-    // Комментарий, файлы, счётчики и бонус - одной операцией. Строка пользователя держится до конца,
-    // поэтому второй быстрый клик ждёт, видит первый комментарий и получает обычный отказ «слишком часто».
-    // Возвращает текст отказа или [id комментария, новый ли он, повторный ли клик].
-    $saved = $db->transaction(function () use ($db, $lang, $uid, $torrentid, $text, $is_mod, $posthash, $file_ids, $kpscomment, $arr): string|array {
-        $db->sql_query_prepared("SELECT id FROM users WHERE id = ? FOR UPDATE", [$uid]);
-
-        $query = $db->sql_query_prepared("SELECT dateline FROM comments WHERE user = ? ORDER BY dateline DESC LIMIT 1", [$uid]);
-        $last  = $query ? $db->fetch_array($query) : null;
-        $floodmsg = flood_check($lang->comment['floodcomment'], $last ? (string)$last['dateline'] : null, true);
-        if (!empty($floodmsg)) {
-            return $floodmsg;
-        }
-
-        $cid = 0;
-        if (!$is_mod) {
-            $query = $db->sql_query_prepared(
-                "SELECT id, user, text, dateline FROM comments WHERE torrent = ? ORDER BY dateline DESC LIMIT 1",
-                [$torrentid]
-            );
-            $prev = $query ? $db->fetch_array($query) : null;
-
-            // Merge only into your own last comment, and only if it is fresh
-            if ($prev && (int)$prev['user'] === $uid && TIMENOW - (int)$prev['dateline'] <= COMMENT_MERGE_SECONDS) {
-                // Этот же текст там уже последний: повторный клик, второй раз не дописываем
-                if (str_ends_with("\n[hr]\n" . $prev['text'], "\n[hr]\n" . $text)) {
-                    return [(int)$prev['id'], false, true];
-                }
-                $db->sql_query_prepared(
-                    "UPDATE comments SET text = CONCAT(text, ?), editedat = ?, editedby = ? WHERE id = ?",
-                    ["\n[hr]\n" . $text, TIMENOW, $uid, (int)$prev['id']]
-                );
-                if ($db->affected_rows() > 0) {
-                    $cid = (int)$prev['id'];
-                }
-            }
-        }
-
-        $isNew = $cid === 0;
-        if ($isNew) {
-            $db->sql_query_prepared(
-                "INSERT INTO comments (`user`,`torrent`,`dateline`,`text`) VALUES (?,?,?,?)",
-                [$uid, $torrentid, TIMENOW, $text]
-            );
-            $cid = (int)$db->insert_id();
-        }
-
-        // Файлы. AND user_id = ? - без этого юзер мог подставить чужой
-        // (угаданный) file_id и присвоить себе чужую загрузку.
-        if ($file_ids) {
-            $ph = implode(',', array_fill(0, count($file_ids), '?'));
-            $db->sql_query_prepared(
-                "UPDATE comment_files SET comment_id = ? WHERE id IN ({$ph}) AND user_id = ?",
-                [$cid, ...$file_ids, $uid]
-            );
-        }
-        // Вложения из attachments через posthash
-        if ($posthash) {
-            attach_to_comment($posthash, $cid, $uid);
-        }
-
-        if ($isNew) {
-            $db->sql_query_prepared("UPDATE torrents SET comments = comments+1 WHERE id = ?", [$torrentid]);
-            $db->sql_query_prepared("UPDATE users SET comms = comms+1 WHERE id = ?", [$uid]);
-            kps('+', $kpscomment, $uid,
-                'Comment on ' . mb_strimwidth((string)$arr['name'], 0, 100, '…')
-                . ' (#' . $torrentid . ', comment #' . $cid . ')',
-                $torrentid);
-        }
-        return [$cid, $isNew, false];
-    });
-
-    if (is_string($saved)) {
-        show_msg(str_replace(['<font color="#9f040b" size="2">', '</font>', '<b>', '</b>'], '', $saved));
-    }
-    [$cid, $isNew, $isRepeat] = $saved;
-
-    // Bell: torrent owner, quoted authors, @mentions (each person once); only the new text is scanned.
-    // Комментарий уже сохранён: сбой уведомления не должен показать ошибку, иначе его отправят ещё раз
-    try {
-        if (!$isRepeat) {
-            require_once INC_PATH . '/functions_notify.php';
-            notify_comment_event($uid, $torrentid, (int)$arr['owner'], (string)$arr['name'],
-                $text, get_comment_link($cid, $torrentid) . "#pid{$cid}");
-        }
-    } catch (\Throwable $e) {
-        error_log('notify (comment): ' . $e->getMessage());
-    }
-
-    if ($isNew) {
-        $sql = "SELECT commentpm, language FROM users WHERE id = ?";
-        $params = [(int)$arr['owner']];
-        $ras = $db->sql_query_prepared($sql, $params);
-        $arg = $ras ? $db->fetch_array($ras) : null;
-		
-		
-
-        if ((int)($arg['commentpm'] ?? 0) === 1 && $artcore->user['id'] != $arr['owner']) {
-            require_once INC_PATH . '/functions_pm.php';
-            $url2 = get_comment_link($cid, $torrentid)."#pid{$cid}";
-
-            // Brackets in the name break [url=...]...[/url]
-            $torrent_name = str_replace(['[', ']'], ['(', ')'], (string)$arr['name']);
-
-			send_pm([
-               'subject'       => ['newcommentsub'],
-               'message'       => [
-                'newcommenttxt',
-                '[url=' . $BASEURL . '/' . $url2 . ']' . $torrent_name . '[/url]',
-                ],
-                'touid'         => (int)$arr['owner'],
-                'language'      => (string)($arg['language'] ?? ''),
-                'language_file' => 'comment',
-                'sender'        => ['uid' => -1],
-            ], -1, true);
-			
-			
-			
-			
-			
-        }
-    }
+    $cid = $saved['cid'];
 
     require_once INC_PATH . '/commenttable.php';
     

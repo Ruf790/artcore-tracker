@@ -13,6 +13,7 @@ if (empty($artcore->user['id']) || !is_mod($artcore->usergroup)) {
 }
 
 require_once INC_PATH . '/functions_comment_attachments.php';
+require_once INC_PATH . '/functions_comment_edits.php';
 
 if (!function_exists('ags_fmt')) {
     /**
@@ -122,6 +123,8 @@ function delete_batch(array $batch): array
             }
         }
         $db->sql_query_prepared("DELETE FROM comment_files WHERE comment_id IN ({$comment_ids_ph})", $all_comment_ids);
+
+        comment_edits_gone($all_comment_ids);   // история правок
     }
 
     // ── Кэш известных имён скриншотов для чистки настоящих "осиротевших" файлов

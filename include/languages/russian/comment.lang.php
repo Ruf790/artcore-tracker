@@ -26,5 +26,18 @@ $language['comment'] = array
 	'closed'=>'Извините, этот торрент закрыт для добавления комментариев!',
 	
 	'no_comment_permission' => 'У вас нет прав для оставления комментариев. Свяжитесь с администрацией, если вы считаете, что это ошибка.',
+
+	// ── Ошибки CommentDataHandler (include/datahandlers/comment.php) ──
+	'commentdata_invalid_torrent' => 'Такой раздачи нет.',
+	'commentdata_invalid_comment' => 'Комментарий не найден.',
+	'commentdata_no_permission' => 'У вас нет прав для комментариев. Если это ошибка, напишите администрации.',
+	'commentdata_closed' => 'Комментарии к этой раздаче закрыты.',
+	'commentdata_missing_message' => 'Напишите текст комментария.',
+	'commentdata_message_too_long' => 'Комментарий слишком длинный: максимум {1} символов, сейчас {2}.',
+	'commentdata_message_too_big' => 'Комментарий не помещается в базу: максимум {1} байт, сейчас {2}.',
+	'commentdata_flooding' => 'Комментировать можно раз в {1} с. Подождите ещё {2} с.',
+	'commentdata_merge_min' => 'Выберите хотя бы 2 комментария.',
+	'commentdata_merge_torrents' => 'Выбранные комментарии должны быть с одной раздачи.',
+	'txt_too_long' => 'Комментарий слишком длинный: максимум {1} символов.',   // details.php?cerror=4
 );
 ?>

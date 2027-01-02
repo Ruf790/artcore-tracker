@@ -44,7 +44,7 @@ function commenttable_assets(): string
     return '<link rel="stylesheet" href="' . $b . '/include/templates/default/style/comment_attachments.css">'
          . '<link rel="stylesheet" href="' . $b . '/include/templates/default/style/postbit.css?ver=303">'
          . '<link rel="stylesheet" href="' . $b . '/include/templates/default/style/comments.css?ver=3">'
-         . '<script src="' . $b . '/scripts/edit_delete_comment.js?ver=5"></script>'
+         . '<script src="' . $b . '/scripts/edit_delete_comment.js?ver=6"></script>'
          . '<script src="' . $b . '/scripts/commenttable.js?ver=2"></script>'
          . user_card_assets();   // карточка при наведении на ник
 }
@@ -120,6 +120,10 @@ function commenttable(array $rows, string $type = '', string $edit = '', bool $l
     $canReact = (int)($artcore->user['id'] ?? 0) > 0
         && !(defined('UC_BANNED') && (int)($artcore->user['usergroup'] ?? 0) === UC_BANNED);
     $showcommentstable .= react_assets();
+
+    // История правок: число правок у всех комментариев страницы, только для стаффа
+    require_once INC_PATH . '/functions_comment_edits.php';
+    $editCounts = comment_edit_counts(array_column($rows, 'id'));
 
     foreach ($rows as $row) {
         // Закреплённый уже выведен первым: тут только считаем его в нумерации
@@ -199,6 +203,7 @@ function commenttable(array $rows, string $type = '', string $edit = '', bool $l
             }
             $editedmsg = '<div class="pb-edited"><i class="fa-regular fa-pen-to-square"></i><span>' . $editnote . $reason_html . '</span></div>';
         }
+        $editedmsg .= comment_history_link($pid, $editCounts[$pid] ?? 0);
 
         $input_editreason = '<div class="editreason" id="editreason_' . $pid . '_original" style="display: none;">'
             . '<input type="text" class="form-control mb-2" name="editreason" size="40" maxlength="150" id="quickedit_' . $pid . '_editreason_original"'

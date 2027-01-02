@@ -380,6 +380,13 @@ $language['upload'] = [
     'js_ut_dupe_view'         => 'Посмотреть существующий',
     'js_ut_th_file'           => 'Файл',
     'js_ut_th_size'           => 'Размер',
+    
+    'js_ut_imdb_dupes'        => 'Уже есть на трекере с этим IMDb: {1}',
+    'js_ut_imdb_dupes_more'   => 'и ещё {1}',
+    'js_ut_imdb_dupes_hint'   => 'Если у вас другая версия (качество, перевод, сезон), загружайте.',
+    
+    
+    
 
 
 	'error_details'     => 'Подробности ошибки',

@@ -1756,6 +1756,8 @@ if ($artcore->input['action'] === 'bookmarks') {
 
 
 
+    require_once INC_PATH . '/functions_post_bookmarks.php';   // окошко с заметкой
+    $note_assets    = pbm_assets(true);
     $bookmark_cards = '';
     $counter = 0;
 
@@ -1765,6 +1767,14 @@ if ($artcore->input['action'] === 'bookmarks') {
             $image        = !empty($bm['t_image']) ? htmlspecialchars_uni($bm['t_image']) : 'default_torrent.png';
             $name         = cutename($bm['name'], 60);
             $delay        = $counter * 0.05;
+
+            // Заметка: клик открывает то же окошко, что и на странице раздачи
+            $note_line = '';
+            if (array_key_exists('note', $bm)) {   // sql/bookmarks_note.sql запущен
+                $note      = htmlspecialchars_uni((string)$bm['note']);
+                $note_line = '<button type="button" class="btn btn-sm btn-link p-0 mt-2 text-start text-break text-decoration-none pbm-btn is-on" data-tid="' . (int)$bm['torrentid'] . '" data-note="' . $note . '">'
+                    . '<i class="fa-regular fa-note-sticky me-1"></i><span>' . ($note !== '' ? $note : htmlspecialchars_uni($lang->postbookmarks['btn_note'] ?? 'Add a note')) . '</span></button>';
+            }
 
             $bookmark_cards .= '<div class="col-xl-4 col-lg-6 col-md-6 st-bm-col">'
                 . '<div class="st-card st-bm h-100" style="animation-delay:' . $delay . 's;">'
@@ -1780,6 +1790,7 @@ if ($artcore->input['action'] === 'bookmarks') {
                 .     '</div>'
                 .     '<div class="st-meta mt-2"><i class="fa-regular fa-calendar me-1"></i>' . my_datee($dateformat, $bm['added'])
                 .       ' <i class="fa-regular fa-clock ms-2 me-1"></i>' . my_datee($timeformat, $bm['added']) . '</div>'
+                .     $note_line
                 .   '</div>'
                 . '</div>'
                 . '</div>';
@@ -1851,7 +1862,7 @@ HTML;
 
     stdhead($lang->usercp['lbl_my_bookmarks'] . ' - ' . $SITENAME);
     build_breadcrumb();
-    echo $bookmarks_html;
+    echo $note_assets . $bookmarks_html;
     ?>
 <script>
 document.addEventListener('DOMContentLoaded', function () {

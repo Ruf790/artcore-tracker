@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-/** Edit history of a forum post (table post_edits). Staff only. */
+/** Edit history of a forum post (?pid=N, table post_edits) or of a torrent comment (?cid=N, table comment_edits). Staff only. */
 
 define("IN_ARTCORE", 1);
 define('THIS_SCRIPT', 'posthistory.php');
@@ -19,25 +19,60 @@ if (!is_mod($artcore->usergroup)) {
     print_no_permission();
 }
 
-$post   = get_post($artcore->get_input('pid', ArtCore::INPUT_INT));
-$thread = $post ? get_thread((int)$post['tid']) : false;
-if (!$post || !$thread) {
-    stderr($L['invalid_post']);
-}
-$fid = (int)$thread['fid'];
-$fp  = forum_permissions($fid);
-if (empty($fp['canview']) || empty($fp['canviewthreads'])) {
-    print_no_permission();
-}
-check_forum_password($fid);
-
+$cid   = $artcore->get_input('cid', ArtCore::INPUT_INT);
 $edits = [];
-$query = $db->sql_query_prepared(
-    "SELECT e.*, u.username, u.usergroup FROM post_edits e LEFT JOIN users u ON (u.id = e.uid)
-     WHERE e.pid = ? ORDER BY e.id DESC",
-    [(int)$post['pid']],
-    1
-);
+
+if ($cid > 0) {
+    // ── Комментарий к раздаче ──
+    $lang->load('details');
+    $query = $db->sql_query_prepared(
+        "SELECT c.id, c.torrent, c.text AS message, u.username, t.name
+         FROM comments c LEFT JOIN users u ON (u.id = c.user) LEFT JOIN torrents t ON (t.id = c.torrent)
+         WHERE c.id = ?",
+        [$cid]
+    );
+    $post = $query ? $db->fetch_array($query) : null;
+    if (!$post) {
+        stderr($lang->details['comment_not_found']);
+    }
+    $query = $db->sql_query_prepared(
+        "SELECT e.*, '' AS subject, u.username, u.usergroup FROM comment_edits e LEFT JOIN users u ON (u.id = e.uid)
+         WHERE e.cid = ? ORDER BY e.id DESC",
+        [$cid],
+        1
+    );
+    $post['subject'] = '';   // у комментария нет темы
+    $none     = $lang->details['ct_history_none'];
+    $subject  = htmlspecialchars_uni((string)($post['name'] ?? '#' . (int)$post['torrent']));
+    $postlink = get_comment_link($cid, (int)$post['torrent']) . '#pid' . $cid;
+    add_breadcrumb($subject, get_torrent_link((int)$post['torrent']));
+} else {
+    // ── Пост форума ──
+    $post   = get_post($artcore->get_input('pid', ArtCore::INPUT_INT));
+    $thread = $post ? get_thread((int)$post['tid']) : false;
+    if (!$post || !$thread) {
+        stderr($L['invalid_post']);
+    }
+    $fid = (int)$thread['fid'];
+    $fp  = forum_permissions($fid);
+    if (empty($fp['canview']) || empty($fp['canviewthreads'])) {
+        print_no_permission();
+    }
+    check_forum_password($fid);
+
+    $query = $db->sql_query_prepared(
+        "SELECT e.*, u.username, u.usergroup FROM post_edits e LEFT JOIN users u ON (u.id = e.uid)
+         WHERE e.pid = ? ORDER BY e.id DESC",
+        [(int)$post['pid']],
+        1
+    );
+
+    $none     = $L['edit_history_none'];
+    $subject  = htmlspecialchars_uni((string)$thread['subject']);
+    $postlink = get_post_link((int)$post['pid'], (int)$post['tid']) . '#pid' . (int)$post['pid'];
+    build_forum_breadcrumb($fid);
+    add_breadcrumb($subject, get_thread_link((int)$thread['tid']));
+}
 while ($query && ($row = $db->fetch_array($query))) {
     $edits[] = $row;
 }
@@ -98,11 +133,6 @@ function history_diff(string $old, string $new): string
     return $html . $del($old_words) . $ins($new_words) . $esc($tail);
 }
 
-$subject  = htmlspecialchars_uni((string)$thread['subject']);
-$postlink = get_post_link((int)$post['pid'], (int)$post['tid']) . '#pid' . (int)$post['pid'];
-
-build_forum_breadcrumb($fid);
-add_breadcrumb($subject, get_thread_link((int)$thread['tid']));
 add_breadcrumb($L['edit_history']);
 
 stdhead($L['edit_history']);
@@ -117,6 +147,10 @@ foreach ($edits as $e) {
     $name = $e['username'] !== null
         ? build_profile_link(format_name(htmlspecialchars_uni((string)$e['username']), (int)$e['usergroup']), (int)$e['uid'])
         : '#' . (int)$e['uid'];
+    // Склейка комментариев: CommentDataHandler пишет merged:N, текст - на языке того, кто смотрит
+    if ($cid > 0 && preg_match('/^merged:(\d+)$/', (string)$e['reason'], $m)) {
+        $e['reason'] = sprintf($lang->details['ct_history_merged'], $m[1]);
+    }
     $reason = trim((string)$e['reason']) !== '' ? compose_meta('fa-comment-dots', htmlspecialchars_uni((string)$e['reason'])) : '';
     $title  = (string)$e['subject'] !== $newer_subject
         ? '<div class="fw-semibold mb-2 text-break">' . history_diff((string)$e['subject'], $newer_subject) . '</div>'
@@ -131,12 +165,12 @@ foreach ($edits as $e) {
     $newer_subject = (string)$e['subject'];
 }
 
-$author = htmlspecialchars_uni((string)$post['username']);
+$author = htmlspecialchars_uni((string)($post['username'] ?? ''));
 echo '<div class="container-md st-page">'
     . compose_head('fa-clock-rotate-left', 'st-soft-primary', $L['edit_history'],
-        compose_meta('fa-comments', '<a href="' . $postlink . '">' . $subject . '</a>') . compose_meta('fa-user', $author))
+        compose_meta($cid > 0 ? 'fa-magnet' : 'fa-comments', '<a href="' . $postlink . '">' . $subject . '</a>') . compose_meta('fa-user', $author))
     . ($html !== ''
         ? '<p class="small text-body-secondary mt-3 mb-3"><del class="bg-danger-subtle text-danger-emphasis">' . $L['edit_history_old'] . '</del> · <ins class="bg-success-subtle text-success-emphasis">' . $L['edit_history_new'] . '</ins></p>' . $html
-        : '<div class="st-card"><div class="st-card__body">' . $L['edit_history_none'] . '</div></div>')
+        : '<div class="st-card"><div class="st-card__body">' . $none . '</div></div>')
     . '</div>';
 stdfoot();

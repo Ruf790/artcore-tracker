@@ -23,11 +23,10 @@ define("IN_ARCHIVE", true);
 require_once 'global.php';
 require_once 'cache/smilies.php';
 
-require_once INC_PATH . '/flood_check.php';
-require_once INC_PATH . '/functions_comment_delete.php';
+require_once INC_PATH . '/functions_comment_edits.php';
 
 require_once INC_PATH.'/class_parser.php';
-require_once INC_PATH.'/datahandler.php';
+require_once INC_PATH . '/datahandlers/comment.php';
 
 $parser = new postParser();
 
@@ -104,6 +103,15 @@ function comment_text(): string
 function comment_is_ajax(): bool
 {
     return ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'XMLHttpRequest';
+}
+
+/** Вложения и картинки из формы для CommentDataHandler */
+function comment_files_input(): array
+{
+    return [
+        'posthash' => is_string($_POST['posthash'] ?? null) ? $_POST['posthash'] : '',
+        'file_ids' => (array)($_POST['file_ids'] ?? []),
+    ];
 }
 
 /** Комментарий не принят: скрипту причина в JSON, обычной форме — возврат к раздаче с cerror. */
@@ -201,17 +209,18 @@ function handleOpenAction(): void
 
 function handleAddAction(): void
 {
-    global $db, $artcore, $is_mod, $BASEURL, $lang, $kpscomment, $smilies;
+    global $lang;
 
     int_check($_GET['tid'] ?? 0);
     $torrentid = (int)$_GET['tid'];
 
-    if (!allowcomments($torrentid)) {
-        stderr($lang->comment['closed']);
-    }
-
+    // Раньше проверки: комментарии закрыты - скрипту нужен ответ в JSON, а не страница
     if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['submit'])) {
         processAddComment($torrentid);
+    }
+
+    if (!allowcomments($torrentid)) {
+        stderr($lang->comment['closed']);
     }
 
     displayAddCommentForm($torrentid);
@@ -219,7 +228,7 @@ function handleAddAction(): void
 
 function processAddComment(int $torrentid): void
 {
-    global $db, $artcore, $is_mod, $BASEURL, $lang, $kpscomment;
+    global $artcore, $BASEURL, $lang;
 
     if (!verify_post_check((string)($_POST['my_post_key'] ?? ''), true)) {
         if (comment_is_ajax()) {
@@ -231,14 +240,6 @@ function processAddComment(int $torrentid): void
         stderr($lang->global['error'] ?? 'Error', 'Invalid security token. Please refresh the page and try again.', 403, '403');
     }
 
-    $query = $db->sql_query_prepared('SELECT dateline FROM comments WHERE user = ? ORDER BY dateline DESC LIMIT 1', [$artcore->user['id']]);
-    $last_comment = 0;
-
-    if ($query && $db->num_rows($query) > 0) {
-        $result = $db->fetch_array($query);
-        $last_comment = (int)$result["dateline"];
-    }
-
     $rpage = '';
     if (isset($_POST['page']) && is_valid_id($_POST['page'])) {
         $rpage = '&page=' . (int)$_POST['page'];
@@ -246,134 +247,28 @@ function processAddComment(int $torrentid): void
 
     $returnto = $BASEURL . '/details.php?id=' . $torrentid . $rpage;
 
-    $floodmsg = flood_check($lang->comment['floodcomment'], (string)$last_comment, true);
-    if (!empty($floodmsg)) {
-        comment_refuse($floodmsg, $returnto, 3);
+    $handler = new CommentDataHandler('insert');
+    $handler->set_data([
+        'tid'     => $torrentid,
+        'uid'     => (int)$artcore->user['id'],
+        'message' => comment_text(),
+    ] + comment_files_input());
+
+    $saved = $handler->validate_comment() ? $handler->insert_comment() : false;
+    if ($saved === false) {
+        // Номер ошибки для details.php?cerror=
+        $cerror = match ((string)array_key_first($handler->get_errors())) {
+            'invalid_torrent'  => 1,
+            'missing_message'  => 2,
+            'flooding'         => 3,
+            'message_too_long' => 4,
+            'closed'           => 5,
+            default            => 0,
+        };
+        comment_refuse(implode(' ', $handler->get_friendly_errors()), $returnto, $cerror);
     }
 
-    $res = $db->sql_query_prepared("SELECT name, owner FROM torrents WHERE id = ?", [$torrentid]);
-    $arr = $res ? $db->fetch_array($res) : null;
-    if (!$arr) {
-        comment_refuse($lang->global['notorrentid'], $returnto, 1);
-    }
-
-    $msgtext = comment_text();
-    if ($msgtext === '') {
-        comment_refuse($lang->global['dontleavefieldsblank'], $returnto, 2);
-    }
-
-    // Комментарий, вложения, счётчики и бонус - одной операцией. Строка пользователя держится до конца,
-    // поэтому второй быстрый клик ждёт, видит первый комментарий и получает отказ, как при обычной частой отправке.
-    // Возвращает текст отказа (слишком часто) или [id комментария, новый ли он, повторный ли клик].
-    $posthash = trim($_POST['posthash'] ?? '');
-    $saved = $db->transaction(function () use ($db, $lang, $artcore, $is_mod, $torrentid, $msgtext, $posthash, $kpscomment, $arr): string|array {
-        $uid = (int)$artcore->user['id'];
-        $db->sql_query_prepared('SELECT id FROM users WHERE id = ? FOR UPDATE', [$uid]);
-
-        $query = $db->sql_query_prepared('SELECT dateline FROM comments WHERE user = ? ORDER BY dateline DESC LIMIT 1', [$uid]);
-        $last  = $query ? $db->fetch_array($query) : null;
-        $floodmsg = $last ? flood_check($lang->comment['floodcomment'], (string)$last['dateline'], true) : null;
-        if (!empty($floodmsg)) {
-            return $floodmsg;
-        }
-
-        $query = $db->sql_query_prepared('SELECT id, user, text, dateline FROM comments WHERE torrent = ? ORDER BY dateline DESC LIMIT 1', [$torrentid]);
-        $prev  = $query ? $db->fetch_array($query) : null;
-
-        // Same rule as quick comment in xmlhttp.php: merge only into your own last comment and only within 15 minutes
-        if ($prev && (int)$prev['user'] === $uid && !$is_mod && TIMENOW - (int)$prev['dateline'] <= 15 * 60) {
-            $newid = (int)$prev['id'];
-            // Этот же текст там уже последний: повторный клик, второй раз не дописываем
-            if (str_ends_with("\n[hr]\n" . $prev['text'], "\n[hr]\n" . $msgtext)) {
-                return [$newid, false, true];
-            }
-            $db->sql_query_prepared("UPDATE comments SET text = CONCAT(text, ?) WHERE id = ?", ["\n[hr]\n" . $msgtext, $newid]);
-            if ($db->affected_rows() > 0) {
-                // Files uploaded with the appended text belong to this comment too
-                if ($posthash) {
-                    attach_to_comment($posthash, $newid, $uid);
-                }
-                return [$newid, false, false];
-            }
-        }
-
-        $db->sql_query_prepared(
-            "INSERT INTO comments (`user`,`torrent`,`dateline`,`text`) VALUES (?,?,?,?)",
-            [$uid, $torrentid, TIMENOW, $msgtext]
-        );
-        $newid = (int)$db->insert_id();
-
-        // Attach uploaded files via posthash
-        if ($posthash) {
-            attach_to_comment($posthash, $newid, $uid);
-        }
-
-        // Update counters
-        $db->sql_query_prepared("UPDATE torrents SET comments = comments+1 WHERE id = ?", [$torrentid]);
-        $db->sql_query_prepared("UPDATE users SET comms = comms+1 WHERE id = ?", [$uid]);
-        kps('+', $kpscomment, $uid,
-            'Comment on ' . mb_strimwidth((string)$arr['name'], 0, 100, '…')
-            . ' (#' . $torrentid . ', comment #' . $newid . ')',
-            $torrentid);
-        return [$newid, true, false];
-    });
-
-    if (is_string($saved)) {
-        comment_refuse($saved, $returnto, 3);
-    }
-    [$newid, $isNew, $isRepeat] = $saved;
-
-    if ($isNew) {
-        // Send PM notification
-        if ($artcore->user['id'] != $arr['owner']) {
-            $ras = $db->sql_query_prepared('SELECT commentpm, language FROM users WHERE id = ?', [$arr['owner']]);
-            $arg = $ras ? $db->fetch_array($ras) : null;
-
-            if (!empty($arg) && (int)$arg['commentpm'] === 1) {
-                require_once INC_PATH . '/functions_pm.php';
-                $url2 = get_comment_link($newid, $torrentid) . "#pid{$newid}";
-
-                // Скобки в названии ломают [url=...]...[/url]
-                $torrent_name = str_replace(['[', ']'], ['(', ')'], (string)$arr['name']);
-
-                send_pm([
-                    'subject'       => ['newcommentsub'],
-                    'message'       => [
-                        'newcommenttxt',
-                        '[url=' . $BASEURL . '/' . $url2 . ']' . $torrent_name . '[/url]',
-                    ],
-                    'touid'         => (int)$arr['owner'],
-                    'language'      => $arg['language'],
-                    'language_file' => 'comment',
-                    'sender'        => ['uid' => -1],
-                ], -1, true);
-            }
-        }
-    }
-
-    $url = get_comment_link($newid, $torrentid) . "#pid{$newid}";
-	
-	
-	// Bell: owner of the torrent, quoted authors, @mentions (each person once).
-    // Only the new text is scanned — when appended to the previous comment too.
-    // The comment is already saved: a notify error must not break the JSON answer (the user would post again)
-    try {
-        if (!$isRepeat) {
-            require_once INC_PATH . '/functions_notify.php';
-            notify_comment_event(
-                (int)$artcore->user['id'],
-                $torrentid,
-                (int)$arr['owner'],
-                (string)$arr['name'],
-                $msgtext,
-                $url
-            );
-        }
-    } catch (\Throwable $e) {
-        error_log('notify (comment): ' . $e->getMessage());
-    }
-	
-	
+    $url = get_comment_link($saved['cid'], $torrentid) . "#pid{$saved['cid']}";
 
     // Скрипту — адрес в JSON, обычной форме — сразу переход
     if (comment_is_ajax()) {
@@ -408,7 +303,7 @@ function displayAddCommentForm(int $torrentid): void
     echo '
     <link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/comment_attachments.css">
     <link rel="stylesheet" href="' . $BASEURL . '/include/templates/default/style/comment_form.css">
-    <script defer src="' . $BASEURL . '/scripts/comment_form.js?ver=2"></script>
+    <script defer src="' . $BASEURL . '/scripts/comment_form.js?ver=3"></script>
     ';
 
     require_once INC_PATH . '/editor.php';
@@ -426,6 +321,8 @@ function displayAddCommentForm(int $torrentid): void
 
     $myPostKey  = htmlspecialchars($artcore->post_code ?? '', ENT_QUOTES);
     $scriptName = htmlspecialchars($_SERVER['SCRIPT_NAME'], ENT_QUOTES);
+    $maxLength  = CommentDataHandler::max_length();   // 0 - стафф, без лимита
+    $maxAttr    = $maxLength > 0 ? 'maxlength="' . $maxLength . '"' : '';
 
     echo <<<HTML
     <div class="container mt-3">
@@ -450,10 +347,10 @@ function displayAddCommentForm(int $torrentid): void
                               name="msgtext"
                               rows="6"
                               placeholder="Write your comment using BBCode..."
-                              maxlength="500"
+                              {$maxAttr}
                               aria-describedby="charCount"
                               required>{$prefill}</textarea>
-                    <div id="charCount" class="comment-char-count">0 / 500</div>
+                    <div id="charCount" class="comment-char-count">0 / {$maxLength}</div>
                 </div>
 
                 {$uploader}
@@ -575,27 +472,23 @@ function handleEditAction(): void
 
 function processEditComment(int $commentid, array $commentData): void
 {
-    global $db, $artcore, $lang;
+    global $lang;
 
     if (!verify_post_check((string)($_POST['my_post_key'] ?? ''), true)) {
         stderr($lang->global['error'] ?? 'Error', 'Invalid security token. Please refresh the page and try again.', 403, '403');
     }
 
-    $msgtext = comment_text();
-    if ($msgtext === '') {
-        stderr($lang->global['error'], $lang->global['dontleavefieldsblank']);
+    $reason  = $_POST['editreason'] ?? '';
+    $handler = new CommentDataHandler('update');
+    $handler->set_data([
+        'cid'     => $commentid,
+        'message' => comment_text(),
+        'reason'  => is_string($reason) ? $reason : '',
+    ] + comment_files_input());
+    if (!$handler->validate_comment()) {
+        stderr($lang->global['error'], implode(' ', $handler->get_friendly_errors()));
     }
-
-    $db->sql_query_prepared(
-        "UPDATE comments SET text = ?, editedat = ?, editedby = ? WHERE id = ?",
-        [$msgtext, TIMENOW, $artcore->user["id"], $commentid]
-    );
-
-    // Attach new uploads via posthash
-    $posthash = trim($_POST['posthash'] ?? '');
-    if ($posthash) {
-        attach_to_comment($posthash, $commentid, (int)$artcore->user['id']);
-    }
+    $handler->update_comment();
 
     $returnto = htmlspecialchars_decode(get_comment_link($commentid, $commentData['torrentid'])) . "#pid{$commentid}";
     
@@ -621,6 +514,11 @@ function displayEditCommentForm(int $commentid, array $commentData): void
     require_once INC_PATH . '/editor.php';
     
     $editor = insert_bbcode_editor($smilies, $BASEURL, 'commentText');
+    // Комментарий уже длиннее лимита: укоротить можно, дописать нельзя (как в CommentDataHandler)
+    $maxLength = CommentDataHandler::max_length();   // 0 - стафф, без лимита
+    $maxLength = $maxLength > 0 ? max($maxLength, mb_strlen(str_replace("\r\n", "\n", (string)$commentData['text']))) : 0;
+    $maxAttr   = $maxLength > 0 ? 'maxlength="' . $maxLength . '"' : '';
+    $lblReason = htmlspecialchars((string)($lang->global['postbit_editreason'] ?? 'Edit Reason'), ENT_QUOTES);
 
     // Load existing attachments for this comment
     $existing_atts = get_comment_attachments($commentid);
@@ -637,9 +535,15 @@ function displayEditCommentForm(int $commentid, array $commentData): void
         <input type="hidden" name="my_post_key" value="{$myPostKey}">
         <div class="mb-3">
             <label for="commentText" class="form-label">Comment Text</label>
-            <textarea class="form-control" id="commentText" name="msgtext" rows="8">{$safeText}</textarea>
+            <textarea class="form-control" id="commentText" name="msgtext" rows="8" {$maxAttr}>{$safeText}</textarea>
+            <div id="charCount" class="form-text text-end">0 / {$maxLength}</div>
+        </div>
+        <div class="mb-3">
+            <label for="editReason" class="form-label">{$lblReason}</label>
+            <input type="text" class="form-control" id="editReason" name="editreason" maxlength="150" autocomplete="off">
         </div>
         {$uploader}
+        <div id="fileIdsContainer"></div>
         <button type="submit" name="submit" class="btn btn-primary">Save Changes</button>
     </form>
     
@@ -703,10 +607,15 @@ function handleEdit2Action(): void
         exit;
     }
 
-    $db->sql_query_prepared(
-        "UPDATE comments SET text = ?, editedat = ?, editedby = ? WHERE id = ?",
-        [$msgtext, TIMENOW, (int)$artcore->user["id"], $commentid]
-    );
+    $reason  = $input['reason'] ?? '';
+    $handler = new CommentDataHandler('update');
+    $handler->set_data(['cid' => $commentid, 'message' => $msgtext, 'reason' => is_string($reason) ? $reason : '']);
+    if (!$handler->validate_comment()) {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['success' => false, 'error' => implode(' ', $handler->get_friendly_errors())]);
+        exit;
+    }
+    $handler->update_comment();
 
     // Return updated comment HTML
     $sql = "SELECT c.id, c.torrent AS torrentid, c.text, c.dateline, c.editreason, c.editedby, c.editedat,
@@ -798,11 +707,8 @@ function handleDeleteAction(): void
     }
 
     $torrentid  = (int)$arr['torrent'];
-    $userpostid = (int)$arr['user'];
 
-    $who = $userpostid === (int)$artcore->user['id'] ? '' : ' by moderator ' . $artcore->user['username'];
-    $deleted = delete_comment_full($commentid, $torrentid,
-        'Comment deleted' . $who . ' on torrent #' . $torrentid . ' (comment #' . $commentid . ')');
+    $deleted = (new CommentDataHandler('delete'))->delete_comments([$commentid]);
 
     if (!$deleted) {
         header('Content-Type: application/json');
@@ -829,7 +735,7 @@ function handleDeleteAction(): void
 
 function handleMassDeleteAction(): void
 {
-    global $db, $artcore, $BASEURL;
+    global $artcore, $BASEURL;
 
     $is_mod = is_mod($artcore->usergroup);
 
@@ -847,38 +753,19 @@ function handleMassDeleteAction(): void
         exit;
     }
 
-    $comment_ids = isset($_POST['comment_ids']) ? explode(',', $_POST['comment_ids']) : [];
-    $torrent_ids = isset($_POST['torrent_ids']) ? explode(',', $_POST['torrent_ids']) : [];
-
-    if (empty($comment_ids) || empty($torrent_ids) || count($comment_ids) !== count($torrent_ids)) {
+    $comment_ids = is_string($_POST['comment_ids'] ?? null) ? array_filter(array_map('intval', explode(',', $_POST['comment_ids']))) : [];
+    if (!$comment_ids) {
         header('Content-Type: application/json');
         echo json_encode(['success' => false, 'error' => 'Invalid parameters']);
         exit;
     }
 
-    $deleted_count = 0;
-    $deleted_from = [];   // ссылки на раздачи, с которых что-то удалено, для лога
-    $errors = [];
-
-    for ($i = 0; $i < count($comment_ids); $i++) {
-        $comment_id = (int)$comment_ids[$i];
-        $torrent_id = (int)$torrent_ids[$i];
-
-        if ($comment_id <= 0 || $torrent_id <= 0) {
-            $errors[] = "Invalid ID pair: comment=$comment_id, torrent=$torrent_id";
-            continue;
-        }
-
-        $deleted = delete_comment_full($comment_id, $torrent_id,
-            'Comment deleted by moderator ' . $artcore->user['username']
-            . ' on torrent #' . $torrent_id . ' (comment #' . $comment_id . ')');
-
-        if ($deleted) {
-            $deleted_count++;
-            $deleted_from[$torrent_id] = '<a href="' . $BASEURL . '/' . get_torrent_link($torrent_id) . '">Torrent #' . $torrent_id . '</a>';
-        } else {
-            $errors[] = "Comment #$comment_id not found or doesn't belong to torrent #$torrent_id";
-        }
+    // Одной операцией; уже удалённые другим модератором пропускаются
+    $deleted       = (new CommentDataHandler('delete'))->delete_comments($comment_ids);
+    $deleted_count = count($deleted);
+    $deleted_from  = [];   // ссылки на раздачи, с которых что-то удалено, для лога
+    foreach ($deleted as $row) {
+        $deleted_from[$row['torrent']] = '<a href="' . $BASEURL . '/' . get_torrent_link($row['torrent']) . '">Torrent #' . $row['torrent'] . '</a>';
     }
 
     if ($deleted_count > 0) {
@@ -893,17 +780,10 @@ function handleMassDeleteAction(): void
         write_log($log_message);
     }
 
-    if ($deleted_count > 0 && empty($errors)) {
-        header('Content-Type: application/json');
-        echo json_encode(['success' => true, 'deleted' => $deleted_count]);
-    } else {
-        header('Content-Type: application/json');
-        echo json_encode([
-            'success' => false, 
-            'error' => 'Partial success: ' . implode(', ', $errors),
-            'deleted' => $deleted_count
-        ]);
-    }
+    header('Content-Type: application/json');
+    echo json_encode($deleted_count > 0
+        ? ['success' => true, 'deleted' => $deleted_count]
+        : ['success' => false, 'error' => 'Comment not found']);
     exit;
 }
 
@@ -926,90 +806,15 @@ function handleMergeAction(): void
         exit;
     }
 
-    $comment_ids = isset($_POST['comment_ids']) ? explode(',', (string)$_POST['comment_ids']) : [];
-    $comment_ids = array_map('intval', $comment_ids);
-    $comment_ids = array_values(array_unique(array_filter($comment_ids, fn($v) => $v > 0)));
-
-    if (count($comment_ids) < 2) {
-        header('Content-Type: application/json');
-        echo json_encode(['success' => false, 'error' => 'Select at least 2 comments to merge.']);
+    $comment_ids = is_string($_POST['comment_ids'] ?? null) ? explode(',', $_POST['comment_ids']) : [];
+    $handler     = new CommentDataHandler('update');
+    $merged      = $handler->merge_comments($comment_ids);
+    if ($merged === false) {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['success' => false, 'error' => implode(' ', $handler->get_friendly_errors())]);
         exit;
     }
-
-    // Склейка - одной операцией. Возвращает текст ошибки или [раздача, мастер, поглощённые]
-    $merged = $db->transaction(function () use ($db, $comment_ids, $artcore): string|array {
-        // Выбранные комментарии, от старого к новому. FOR UPDATE: второй клик подождёт и увидит, что их уже нет
-        $placeholders = implode(',', array_fill(0, count($comment_ids), '?'));
-        $res = $db->sql_query_prepared(
-            "SELECT id, torrent, user, text, dateline FROM comments WHERE id IN ({$placeholders}) ORDER BY dateline ASC, id ASC FOR UPDATE",
-            $comment_ids
-        );
-        $comments = [];
-        while ($res && ($row = $db->fetch_array($res))) {
-            $comments[] = $row;
-        }
-        if (count($comments) !== count($comment_ids)) {
-            return 'One or more selected comments were not found.';
-        }
-
-        // Все комментарии должны быть из одного торрента
-        $torrentid = (int)$comments[0]['torrent'];
-        foreach ($comments as $c) {
-            if ((int)$c['torrent'] !== $torrentid) {
-                return 'All selected comments must belong to the same torrent.';
-            }
-        }
-
-        // Мастер-комментарий — самый старый; остальные склеиваются в него через [hr] и удаляются.
-        $master   = array_shift($comments);
-        $masterid = (int)$master['id'];
-
-        $mergedText = $master['text'];
-        $mergedIds  = [];
-        $userCounts = []; // userid => сколько его комментариев поглощено, для пересчёта users.comms
-        foreach ($comments as $c) {
-            $mergedText .= "\n[hr]\n" . $c['text'];
-            $mergedIds[] = (int)$c['id'];
-            $cuid = (int)$c['user'];
-            $userCounts[$cuid] = ($userCounts[$cuid] ?? 0) + 1;
-        }
-        ksort($userCounts); // пользователей меняем по возрастанию id
-
-        // Переносим вложения на мастер-комментарий (attachments и comment_files)
-        $ph = implode(',', array_fill(0, count($mergedIds), '?'));
-        $db->sql_query_prepared("UPDATE attachments SET comment_id = ? WHERE comment_id IN ({$ph})", [$masterid, ...$mergedIds]);
-        $db->sql_query_prepared("UPDATE comment_files SET comment_id = ? WHERE comment_id IN ({$ph})", [$masterid, ...$mergedIds]);
-
-        // Обновляем мастер-комментарий
-        $db->sql_query_prepared(
-            "UPDATE comments SET text = ?, editedat = ?, editedby = ? WHERE id = ?",
-            [$mergedText, TIMENOW, (int)$artcore->user['id'], $masterid]
-        );
-
-        // Реакции поглощённых переходят на мастер-комментарий (повтор той же реакции того же человека отбрасывается)
-        comment_reactions_gone($mergedIds, $masterid);
-
-        // Закреплён был один из поглощённых: закрепление переходит на мастер-комментарий
-        $db->sql_query_prepared("UPDATE torrents SET pinned_comment = ? WHERE id = ? AND pinned_comment IN ({$ph})", [$masterid, $torrentid, ...$mergedIds]);
-
-        // Удаляем поглощённые комментарии
-        $db->sql_query_prepared("DELETE FROM comments WHERE id IN ({$ph})", $mergedIds);
-
-        // Обновляем счётчики (N комментариев стало одним)
-        $removed = count($mergedIds);
-        $db->sql_query_prepared('UPDATE torrents SET comments = IF(comments > ?, comments - ?, 0) WHERE id = ?', [$removed, $removed, $torrentid]);
-        foreach ($userCounts as $cuid => $cnt) {
-            $db->sql_query_prepared('UPDATE users SET comms = IF(comms > ?, comms - ?, 0) WHERE id = ?', [$cnt, $cnt, $cuid]);
-        }
-        return [$torrentid, $masterid, $mergedIds];
-    });
-
-    if (is_string($merged)) {
-        header('Content-Type: application/json');
-        echo json_encode(['success' => false, 'error' => $merged]);
-        exit;
-    }
-    [$torrentid, $masterid, $mergedIds] = $merged;
+    ['cid' => $masterid, 'tid' => $torrentid, 'removed' => $mergedIds] = $merged;
     $removed = count($mergedIds);
 
     $torrent_link = $BASEURL . '/' . get_torrent_link($torrentid);

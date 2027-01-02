@@ -4,6 +4,7 @@ declare(strict_types=1);
 define('IN_ARCHIVE', true);
 require_once INC_PATH . '/class_parser.php';
 require_once INC_PATH . '/functions_multipage.php';
+require_once INC_PATH . '/datahandlers/comment.php';   // и functions_comment_edits.php
 
 if (!defined('STAFF_PANEL')) {
     exit('<font face=\'verdana\' size=\'2\' color=\'darkred\'><b>Error!</b> Direct initialization of this file is not allowed.</font>');
@@ -161,47 +162,6 @@ function sync_user_comment_count(int $user_id): void
 function ids_to_sql(array $ids): string
 {
     return implode(',', array_map('intval', $ids));
-}
-
-/**
- * Реакции удаляемых комментариев (include/functions_reactions.php). С $intoId > 0 (merge)
- * сначала переносятся на этот комментарий; одинаковая реакция одного человека остаётся одна.
- * Удаление не ломает: без reactions.sql просто пропускается.
- *
- * @param int[] $ids
- */
-function lc_reactions_gone(array $ids, int $intoId = 0): void
-{
-    global $db;
-    $ids_str = ids_to_sql(array_filter(array_map('intval', $ids)));
-    if ($ids_str === '') return;
-    try {
-        if ($intoId > 0) {
-            $db->sql_query_prepared("UPDATE IGNORE reactions SET item_id = ? WHERE type = 'comment' AND item_id IN ({$ids_str})", [$intoId]);
-        }
-        $db->sql_query_prepared("DELETE FROM reactions WHERE type = 'comment' AND item_id IN ({$ids_str})");
-    } catch (\Throwable $e) {
-        error_log('latest_comments reactions: ' . $e->getMessage());
-    }
-}
-
-// ---------------------------------------------------------------------------
-// KPS helper — удаление очков за комментарии
-// ---------------------------------------------------------------------------
-
-function deduct_kps_for_comments(array $user_ids): void
-{
-    if (!function_exists('kps')) return;
-
-    global $cache;
-    $kpscache = $cache->read('KPS');
-    $points   = (int)($kpscache['kpscomment'] ?? 1);
-
-    foreach (array_unique($user_ids) as $uid) {
-        if ($uid > 0) {
-            kps('-', $points, $uid);
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -566,10 +526,12 @@ if ($action === 'save') {
         json_exit(['success' => false, 'error' => $lang->latest_comments['err_text_short']]);
     }
 
-    $db->sql_query_prepared(
-        'UPDATE comments SET text = ?, editedat = ?, editedby = ? WHERE id = ?',
-        [$text, TIMENOW, (int)($artcore->user['id'] ?? 0), $id]
-    );
+    $handler = new CommentDataHandler('update');
+    $handler->set_data(['cid' => $id, 'message' => $text]);
+    if (!$handler->validate_comment()) {
+        json_exit(['success' => false, 'error' => implode(' ', $handler->get_friendly_errors())]);
+    }
+    $handler->update_comment();   // прежний текст остаётся в истории правок
 
     json_exit(['success' => true]);
 }
@@ -586,35 +548,11 @@ if ($action === 'delete') {
     require_post();
     require_csrf();
     $id      = max(0, (int)($_POST['id'] ?? 0));
-    $q = $db->sql_query_prepared('SELECT user, torrent FROM comments WHERE id = ?', [$id]);
-    $comment = $q ? $db->fetch_array($q) : null;
-    if (!$comment) {
+    $deleted = (new CommentDataHandler('delete'))->delete_comments([$id]);
+    if (!$deleted) {
         json_exit(['success' => false, 'error' => $lang->latest_comments['err_not_found']], 404);
     }
-    $user_id    = (int)$comment['user'];
-    $torrent_id = (int)$comment['torrent'];
-    // Удаляем прикреплённые файлы (comment_files)
-    $files = $db->sql_query_prepared('SELECT * FROM comment_files WHERE comment_id = ?', [$id]);
-    while ($files && ($file = $db->fetch_array($files))) {
-        if (!empty($file['file_path']) && is_file($file['file_path'])) {
-            @unlink($file['file_path']);
-        }
-    }
-    $db->sql_query_prepared('DELETE FROM comment_files WHERE comment_id = ?', [$id]);
-    // Удаляем вложения (attachments)
-    $uploadDir = TSDIR . '/uploads/attachments/';
-    $atts = $db->sql_query_prepared('SELECT attachname, thumbnail FROM attachments WHERE comment_id = ?', [$id]);
-    while ($atts && ($att = $db->fetch_array($atts))) {
-        if (!empty($att['attachname'])) @unlink($uploadDir . $att['attachname']);
-        if (!empty($att['thumbnail']) && $att['thumbnail'] !== 'SMALL') @unlink($uploadDir . $att['thumbnail']);
-    }
-    $db->sql_query_prepared('DELETE FROM attachments WHERE comment_id = ?', [$id]);
-    lc_reactions_gone([$id]);
-    $db->sql_query_prepared('DELETE FROM comments WHERE id = ?', [$id]);
-    // Пересчёт счётчиков
-    sync_torrent_comment_count($torrent_id);
-    sync_user_comment_count($user_id);
-    deduct_kps_for_comments([$user_id]);
+    $torrent_id = $deleted[$id]['torrent'];
     write_log(sprintf(
         'User %s (UID %d) deleted comment #%d from torrent #%d',
         htmlspecialchars($artcore->user['username']),
@@ -629,42 +567,12 @@ if ($action === 'bulk_delete') {
     require_post();
     require_csrf();
     $ids     = decode_comment_ids($_POST['ids'] ?? []);
-    $ids_str = ids_to_sql($ids);
-    // Получаем данные перед удалением
-    $user_ids    = [];
-    $torrent_ids = [];
-    $query       = $db->sql_query_prepared("SELECT id, user, torrent FROM comments WHERE id IN ({$ids_str})");
-    while ($query && ($row = $db->fetch_array($query))) {
-        $user_ids[]    = (int)$row['user'];
-        $torrent_ids[] = (int)$row['torrent'];
+    $removed = (new CommentDataHandler('delete'))->delete_comments($ids);
+    $deleted = count($removed);
+    if ($deleted === 0) {
+        json_exit(['success' => false, 'error' => $lang->latest_comments['err_not_found']], 404);
     }
-    // Удаляем файлы (comment_files)
-    $files = $db->sql_query_prepared("SELECT file_path FROM comment_files WHERE comment_id IN ({$ids_str})");
-    while ($files && ($file = $db->fetch_array($files))) {
-        if (!empty($file['file_path']) && file_exists($file['file_path'])) {
-            @unlink($file['file_path']);
-        }
-    }
-    $db->sql_query_prepared("DELETE FROM comment_files WHERE comment_id IN ({$ids_str})");
-    // Удаляем вложения (attachments)
-    $uploadDir = TSDIR . '/uploads/attachments/';
-    $atts = $db->sql_query_prepared("SELECT attachname, thumbnail FROM attachments WHERE comment_id IN ({$ids_str})");
-    while ($atts && ($att = $db->fetch_array($atts))) {
-        if (!empty($att['attachname'])) @unlink($uploadDir . $att['attachname']);
-        if (!empty($att['thumbnail']) && $att['thumbnail'] !== 'SMALL') @unlink($uploadDir . $att['thumbnail']);
-    }
-    $db->sql_query_prepared("DELETE FROM attachments WHERE comment_id IN ({$ids_str})");
-    lc_reactions_gone($ids);
-    $db->sql_query_prepared("DELETE FROM comments WHERE id IN ({$ids_str})");
-    $deleted = (int)$db->affected_rows();
-    // Пересчёт через sync_
-    foreach (array_unique($torrent_ids) as $tid) {
-        sync_torrent_comment_count($tid);
-    }
-    foreach (array_unique($user_ids) as $uid) {
-        sync_user_comment_count($uid);
-    }
-    deduct_kps_for_comments($user_ids);
+    $ids_str = ids_to_sql(array_keys($removed));
     write_log(sprintf(
         'User %s (UID %d) bulk-deleted %d comment(s): [%s]',
         htmlspecialchars($artcore->user['username']),
@@ -710,6 +618,9 @@ if ($action === 'move_comments') {
 
     $db->sql_query_prepared("UPDATE comments SET torrent = ? WHERE id IN ({$ids_str})", [$target_tid]);
     $moved = (int)$db->affected_rows();
+
+    // Закреплённый ушёл на другую раздачу: на прежней закрепа больше нет
+    $db->sql_query_prepared("UPDATE torrents SET pinned_comment = 0 WHERE pinned_comment IN ({$ids_str}) AND id <> ?", [$target_tid]);
 
     // comment_files.torrent_id заполняется независимо от comment_id в
     // момент загрузки файла (см. upload_image.php) - это не производное
@@ -909,87 +820,25 @@ if ($action === 'merge_comments') {
         json_exit(['error' => $lang->latest_comments['err_target_not_found']], 404);
     }
 
-    $ids_str = ids_to_sql($ids);
-
-    // Читаем в хронологическом порядке (dateline ASC) - текст склеивается
-    // в порядке написания, а автором итогового комментария становится
-    // автор САМОГО РАННЕГО из выбранных (условность: комментарии могут
-    // принадлежать разным пользователям, раз это лента со всех торрентов,
-    // а не тред одного - в отличие от commenttable.php, где merge всегда
-    // подразумевает одного и того же автора).
-    $res = $db->sql_query_prepared("SELECT * FROM comments WHERE id IN ({$ids_str}) ORDER BY dateline ASC");
-
-    $texts       = [];
-    $source_tids = [];
-    $user_ids    = [];
-    $first_row   = null;
-
-    while ($res && ($row = $db->fetch_array($res))) {
-        if ($first_row === null) {
-            $first_row = $row;
-        }
-        $texts[]       = $row['text'];
-        $source_tids[] = (int)$row['torrent'];
-        $user_ids[]    = (int)$row['user'];
-    }
-
-    if ($first_row === null) {
-        json_exit(['error' => $lang->latest_comments['err_comments_not_found']], 404);
-    }
-
-    $merged_text = implode("\n\n", $texts);
-
-    $db->sql_query_prepared(
-        "INSERT INTO comments (`user`,`torrent`,`text`,`dateline`,`editreason`,`editedby`,`editedat`) VALUES (?,?,?,?,?,?,?)",
-        [
-            (int)$first_row['user'],
-            $target_tid,
-            $merged_text,
-            (int)$first_row['dateline'],
-            'Merged from ' . count($ids) . ' comments',
-            (int)$artcore->user['id'],
-            TIMENOW,
-        ]
-    );
-    $new_comment_id = (int)$db->insert_id();
-
-    // Вложения не дублируем, как в copy_comments - исходные комментарии
-    // всё равно удаляются ниже, поэтому просто переносим владение файлами
-    // на новый объединённый комментарий.
-    $db->sql_query_prepared(
-        "UPDATE attachments SET comment_id = ? WHERE comment_id IN ({$ids_str})",
-        [$new_comment_id]
-    );
-    $db->sql_query_prepared(
-        "UPDATE comment_files SET comment_id = ?, torrent_id = ? WHERE comment_id IN ({$ids_str})",
-        [$new_comment_id, $target_tid]
-    );
-
-    // Реакции тоже переходят на новый объединённый комментарий
-    lc_reactions_gone($ids, $new_comment_id);
-
-    $db->sql_query_prepared("DELETE FROM comments WHERE id IN ({$ids_str})");
-
-    // Пересчёт счётчиков для всех затронутых торрентов и пользователей
-    foreach (array_unique([...$source_tids, $target_tid]) as $tid) {
-        sync_torrent_comment_count($tid);
-    }
-    foreach (array_unique($user_ids) as $uid) {
-        sync_user_comment_count($uid);
+    // Остаётся самый старый из выбранных, остальные дописываются в него - как на странице раздачи
+    $handler = new CommentDataHandler('update');
+    $merged  = $handler->merge_comments($ids, $target_tid);
+    if ($merged === false) {
+        json_exit(['error' => implode(' ', $handler->get_friendly_errors())]);
     }
 
     write_log(sprintf(
-        'User %s (UID %d) merged %d comment(s) [%s] into new comment #%d on torrent #%d (%s)',
+        'User %s (UID %d) merged %d comment(s) [%s] into comment #%d on torrent #%d (%s)',
         htmlspecialchars($artcore->user['username']),
         (int)$artcore->user['id'],
         count($ids),
-        $ids_str,
-        $new_comment_id,
+        ids_to_sql($ids),
+        $merged['cid'],
         $target_tid,
         htmlspecialchars($torrent['name'])
     ));
 
-    json_exit(['success' => true, 'merged' => count($ids), 'new_comment_id' => $new_comment_id, 'target_torrent' => $torrent['name']]);
+    json_exit(['success' => true, 'merged' => count($ids), 'new_comment_id' => $merged['cid'], 'target_torrent' => $torrent['name']]);
 }
 
 // Неизвестный action

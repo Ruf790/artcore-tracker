@@ -77,7 +77,7 @@ $language['latest_comments'] = array (
 	// ── Modal: merge ──
 	'sec_merge'            => 'Merge Into One Comment',
 	'hint_merge'           => 'Join selected texts chronologically',
-	'note_merge'           => 'Texts are joined in chronological order into a single new comment on the target torrent; the author of the earliest selected comment becomes the author of the merged comment. Originals are deleted.',
+	'note_merge'           => 'The earliest selected comment stays, with its author, link and edit history, and moves to the target torrent. The other texts are appended to it in chronological order and those comments are deleted.',
 	'btn_merge_confirm'    => 'Merge Comments',
 
 	// ── Modal: edit ──

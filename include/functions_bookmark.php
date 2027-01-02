@@ -115,8 +115,30 @@ function get_torrent_bookmark_state(int $userid, int $torrentid, bool $text = fa
 
 
 
+/**
+ * Звезда на странице раздачи: клик ставит закладку и открывает окошко с заметкой (scripts/post_bookmarks.js,
+ * сохраняет bookmark.php). Колонки note ещё нет (sql/bookmarks_note.sql) — обычная звезда, как в browse.php.
+ */
+function torrent_bookmark_button(int $userid, int $torrentid): string
+{
+    global $db, $lang;
 
+    $query = $db->sql_query_prepared("SELECT note FROM bookmarks WHERE userid = ? AND torrentid = ? LIMIT 1", [$userid, $torrentid], 1);
+    if (!$query) {
+        return get_torrent_bookmark_state($userid, $torrentid);
+    }
 
+    $lang->load('postbookmarks');
+    $row   = $db->fetch_array($query);
+    $note  = htmlspecialchars((string)($row['note'] ?? ''), ENT_QUOTES);
+    $title = $note !== '' ? $note : htmlspecialchars((string)$lang->postbookmarks[$row ? 'btn_on' : 'btn_add'], ENT_QUOTES);
+
+    // data-anchor: шапка ушла за экран, нажали звезду в липкой полоске — окошко откроется у неё
+    return '<a href="#" role="button" class="bookmark-toggle pbm-btn' . ($row ? ' is-on' : '') . '"'
+         . ' data-torrent-id="' . $torrentid . '" data-tid="' . $torrentid . '" data-note="' . $note . '" data-anchor="dtStickyBm"'
+         . ' title="' . $title . '" aria-label="' . $title . '">'
+         . '<i class="fa-' . ($row ? 'solid' : 'regular') . ' fa-star fa-lg" style="color:#ffc107"></i></a>';
+}
 
 
 function GetTorrentTags(array $t): string

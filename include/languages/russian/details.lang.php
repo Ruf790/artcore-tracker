@@ -107,12 +107,15 @@ $language['details'] = array
 	'aria_loading'				=> 'Загрузка...',
 
 	// ── Comment table (include/commenttable.php) ──────────────────────────────
-	'ct_quote'					=> 'Цитировать',
+	'ct_quote'					=> 'Цитата',
 	'ct_reply'					=> 'Ответить',
 	'report'					=> 'Пожаловаться',
 	'ct_select_for_deletion'	=> 'Отметить для удаления',
-	'ct_edited_note'			=> 'Сообщение изменено {1}, автор правки: {2}',
-	'ct_edit_reason'			=> 'Причина: {1}',
+	'ct_edited_note'			=> 'Последнее редактирование: {1}, автор: {2}.',
+	'ct_edit_reason'			=> 'Причина редактирования: {1}',
+	'ct_history'				=> 'История правок',		// posthistory.php?cid=N
+	'ct_history_merged'			=> 'Объединено комментариев: {1}',
+	'ct_history_none'			=> 'Сохранённых правок у этого комментария нет.',
 	'ct_select_all'				=> 'Выбрать все',
 	'ct_merge_selected'			=> 'Объединить выбранные',
 	'ct_delete_selected'		=> 'Удалить выбранные',
@@ -407,6 +410,8 @@ $language['details'] = array
 	'ratedetails'				=> 'Оценка {1}, голосов: {2}.',
 	'bigfile'					=> '<b>В раздаче слишком много файлов ({1}), список не может быть показан!</b>',
 	'laction'					=> '(Последняя активность пира: {1})',
+	'sec_other_versions'		=> 'Другие версии',
+	'lbl_version_name'			=> 'Название',
 
 	// ── JS: details.js ────────────────────────────────────────────────────────
 	'js_dt_nfo_copied'			=> 'NFO скопирован в буфер обмена!',

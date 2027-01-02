@@ -27,5 +27,18 @@ $language['comment'] = array
 	'closed'=>'Sorry this torrent has been closed for comment posting!',//Added v4.1
 	
 	'no_comment_permission' => 'You do not have permission to post comments. Contact staff if you believe this is a mistake.',
+
+	// ── CommentDataHandler errors (include/datahandlers/comment.php) ──
+	'commentdata_invalid_torrent' => 'This torrent does not exist.',
+	'commentdata_invalid_comment' => 'Comment not found.',
+	'commentdata_no_permission' => 'You do not have permission to comment. Contact staff if you believe this is a mistake.',
+	'commentdata_closed' => 'Comments on this torrent are closed.',
+	'commentdata_missing_message' => 'Please write a comment.',
+	'commentdata_message_too_long' => 'The comment is too long: {1} characters at most, now {2}.',
+	'commentdata_message_too_big' => 'The comment does not fit into the database: {1} bytes at most, now {2}.',
+	'commentdata_flooding' => 'You can comment once every {1} s. Please wait {2} more s.',
+	'commentdata_merge_min' => 'Select at least 2 comments.',
+	'commentdata_merge_torrents' => 'The selected comments must belong to the same torrent.',
+	'txt_too_long' => 'The comment is too long: {1} characters at most.',   // details.php?cerror=4
 );
 ?>

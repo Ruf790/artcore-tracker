@@ -33,7 +33,7 @@ function ro_refund_request(int $rid, string $why): void
     require_once INC_PATH . '/functions_bonuslog.php';
 
     // Одной транзакцией: очки возвращаются всем голосовавшим или никому
-    $db->transaction(function () use ($db, $rid, $why, $artcore->user): bool {
+    $db->transaction(function () use ($db, $rid, $why, $artcore): bool {
         $db->sql_query_prepared("UPDATE requests SET bounty = 0 WHERE id = ? AND bounty > 0 AND status <> 'filled'", [$rid]);
         if ((int)$db->affected_rows() !== 1) return false;
 
